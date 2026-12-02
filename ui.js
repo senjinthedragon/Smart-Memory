@@ -66,6 +66,7 @@ import {
   PROMPT_KEY_RELATIONSHIPS,
   PROMPT_KEY_EPISTEMIC,
   PROMPT_KEY_STATE_LEDGER,
+  generateMemoryId,
 } from './constants.js';
 import {
   loadCharacterMemories,
@@ -866,6 +867,9 @@ export function updateSessionUI() {
     if (!content) return;
     const memories = loadSessionMemories();
     memories.push({
+      // A stored id is required: without one a new random id is made up on
+      // every load, and anything that looks the memory up by id cannot find it.
+      id: generateMemoryId(),
       type,
       content,
       importance: 2,
@@ -1783,6 +1787,9 @@ export function renderMemoriesList(memories, characterName) {
     if (!content) return;
     const memories = loadCharacterMemories(characterName);
     memories.push({
+      // A stored id is required: without one a new random id is made up on
+      // every load, and anything that looks the memory up by id cannot find it.
+      id: generateMemoryId(),
       type,
       content,
       importance: 2,

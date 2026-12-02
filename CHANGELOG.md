@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the chat had grown back past its old length. During that stretch there
   was no scene detection, no extraction and no summary update. Deleting
   ten messages meant roughly five exchanges went unrecorded.
+- **Edit and Delete now work on a long-term memory you just added by
+  hand.** A manually added memory was stored without an internal id, so the
+  two buttons did nothing until the next extraction pass happened to save
+  the list. Manually added session memories had the same gap and could not
+  be linked to scenes or replaced by newer memories.
 - **Extraction prompts can no longer outgrow the model's context.** Story
   arc extraction sent the last 100 messages on every pass with no size
   limit, which reached 46,000 tokens in a 52-message chat on a 32K model.
