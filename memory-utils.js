@@ -34,6 +34,8 @@
  *                             accepts embedFn, lastTurnText, w5, and recentText in context
  * classifyTurn              - heuristic turn-type classifier (dialogue/action/transition/intimate)
  * adaptiveBudgets           - adjusts injection budgets per tier based on turn type
+ * snapshotForUserEdits      - records the user-visible state of a memory list before a slow operation
+ * carryOverUserEdits        - re-applies deletions, edits and additions the user made while that operation ran
  *
  * Note: this module has no SillyTavern runtime dependencies. Embedding calls are injected via
  * the embedFn parameter so tests can run under plain Node without loading extensions.js.
@@ -441,6 +443,75 @@ export async function reconcileTypeEntries(
     }
   }
   return reconciled;
+}
+
+// ---- Edits made during a slow operation -----------------------------------
+
+/**
+ * Records the user-visible state of a memory list at the moment a slow
+ * operation (extraction, consolidation) loads it. Pass the result to
+ * carryOverUserEdits before that operation saves.
+ * @param {Array<{id?: string, type?: string, content?: string}>} memories
+ * @returns {Array<{id: string|undefined, type: string, content: string}>}
+ */
+export function snapshotForUserEdits(memories) {
+  return (memories ?? []).map((m) => ({ id: m.id, type: m.type, content: m.content }));
+}
+
+/**
+ * Re-applies changes the user made to a stored memory list while a slow
+ * operation was working on an older copy of it.
+ *
+ * Extraction and consolidation load the list, wait on the model for seconds
+ * or minutes, then save what they computed. Anything edited, deleted or added
+ * in the panel during that wait would be overwritten by the older copy. This
+ * compares the list as it was loaded with the list as it is stored now, and
+ * carries the difference into the list about to be saved:
+ *
+ *   - a memory the user deleted is removed,
+ *   - a memory whose text the user edited keeps the edited text,
+ *   - a memory the user added is appended.
+ *
+ * Memories are matched by id, with type and text as a second check so that an
+ * entry without a stable id is never mistaken for a deletion or an addition.
+ * A memory that the operation itself merged into a new entry is not tracked
+ * further - the merged entry is kept as computed.
+ *
+ * @param {Array} before - snapshotForUserEdits() of the list when the operation loaded it.
+ * @param {Array} current - The list as stored now.
+ * @param {Array} result - The list the operation is about to save.
+ * @returns {Array} A new list: result with the user's changes carried over.
+ */
+export function carryOverUserEdits(before, current, result) {
+  const key = (m) => `${m.type}|${m.content}`;
+  const beforeById = new Map(before.filter((m) => m.id).map((m) => [m.id, m]));
+  const beforeKeys = new Set(before.map(key));
+  const currentById = new Map(current.filter((m) => m.id).map((m) => [m.id, m]));
+  const currentKeys = new Set(current.map(key));
+
+  const deleted = new Set();
+  const edited = new Map();
+  for (const [id, old] of beforeById) {
+    const now = currentById.get(id);
+    if (!now) {
+      // Gone by id. Only a deletion if its text is gone too.
+      if (!currentKeys.has(key(old))) deleted.add(id);
+    } else if (now.content !== old.content) {
+      edited.set(id, now.content);
+    }
+  }
+  const added = current.filter((m) => m.id && !beforeById.has(m.id) && !beforeKeys.has(key(m)));
+
+  if (deleted.size === 0 && edited.size === 0 && added.length === 0) return result;
+
+  const resultIds = new Set(result.map((m) => m.id));
+  const merged = result
+    .filter((m) => !deleted.has(m.id))
+    .map((m) => (edited.has(m.id) ? { ...m, content: edited.get(m.id) } : m));
+  for (const m of added) {
+    if (!resultIds.has(m.id)) merged.push(m);
+  }
+  return merged;
 }
 
 // ---- Hybrid retrieval scoring -------------------------------------------

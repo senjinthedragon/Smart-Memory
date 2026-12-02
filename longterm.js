@@ -98,6 +98,8 @@ import {
   trimByPriority,
   keywordSet,
   filterTriggersByFrequency,
+  snapshotForUserEdits,
+  carryOverUserEdits,
 } from './memory-utils.js';
 import { batchVerify, getEmbeddingBatch, getHardwareProfile } from './embeddings.js';
 import { smLog } from './logging.js';
@@ -456,6 +458,9 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
     if (!chatHistory.trim()) return 0;
 
     const existingMemories = loadCharacterMemories(characterName);
+    // What the list looked like when this pass loaded it, so that edits made
+    // in the panel while the model is working are not overwritten at save.
+    const loadedState = snapshotForUserEdits(existingMemories);
 
     // Separate active from retired memories. Verification and merge operate only
     // on active entries; retired ones are preserved in storage for history but
@@ -735,7 +740,13 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
     const added = finalActive.filter((m) => !existingKeys.has(`${m.type}|${m.content}`)).length;
 
     // Save: final active set + all retired memories (history is preserved).
-    saveCharacterMemories(characterName, [...finalActive, ...updatedRetired]);
+    saveCharacterMemories(
+      characterName,
+      carryOverUserEdits(loadedState, loadCharacterMemories(characterName), [
+        ...finalActive,
+        ...updatedRetired,
+      ]),
+    );
 
     smLog(
       `[SmartMemory] Saved ${added} new memories for "${characterName}". Active: ${finalActive.length}, Retired: ${updatedRetired.length}`,
@@ -805,6 +816,8 @@ export async function consolidateMemories(characterName, force = false) {
   const thresholds = getConsolidationThresholds(settings);
 
   const memories = loadCharacterMemories(characterName);
+  // See extractAndStoreMemories: keeps panel edits made during the model calls.
+  const loadedState = snapshotForUserEdits(memories);
   let totalRemoved = 0;
   let dirty = false;
 
@@ -916,7 +929,10 @@ export async function consolidateMemories(characterName, force = false) {
       saveCharacterEntityRegistry(characterName, entityRegistry);
     }
 
-    saveCharacterMemories(characterName, finalMemories);
+    saveCharacterMemories(
+      characterName,
+      carryOverUserEdits(loadedState, loadCharacterMemories(characterName), finalMemories),
+    );
   }
 
   return totalRemoved;

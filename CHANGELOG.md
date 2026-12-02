@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a position and survives reloads. Chats that already hold a wrong scene
   keep it until it is pushed out by new ones or deleted in the Scene History
   panel; Memorize Chat rebuilds the list.
+- **Edits made in the memory panels during a memory pass are no longer
+  undone.** Extraction and consolidation loaded the memory list, waited on
+  the model, then saved their own copy of the list over whatever was
+  stored. A memory you edited, deleted or added while the pass was running
+  silently came back in its old form, or disappeared, when the pass
+  finished. Both now compare the stored list with the one they loaded and
+  keep your changes. This applies to long-term and session memories.
 - **Memory passes are no longer skipped after the prompt is rebuilt on chat
   completion APIs.** SillyTavern assembles the prompt without generating
   whenever the Prompt Manager refreshes. Smart Memory took that for the

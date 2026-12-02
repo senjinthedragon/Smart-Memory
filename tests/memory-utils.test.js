@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import {
   adaptiveBudgets,
   buildCurrentSceneStateBlock,
+  carryOverUserEdits,
   classifyTurn,
   hybridScore,
   memoryUtilityScore,
   prioritizeMemories,
   reconcileTypeEntries,
   selectProtectedMemories,
+  snapshotForUserEdits,
   sortByTimeline,
   trimByPriority,
 } from '../memory-utils.js';
@@ -287,4 +289,65 @@ test('adaptiveBudgets preserves total budget while reallocating by turn type', (
   assert.equal(actionTotal, baseTotal);
   assert.ok(action.session > settings.session_inject_budget);
   assert.ok(action.longterm < settings.longterm_inject_budget);
+});
+
+// ---- carryOverUserEdits ----------------------------------------------------
+
+const mem = (id, content, type = 'fact') => ({ id, type, content });
+
+test('carryOverUserEdits returns the result untouched when nothing changed', () => {
+  const loaded = [mem('a', 'one'), mem('b', 'two')];
+  const before = snapshotForUserEdits(loaded);
+  const result = [mem('a', 'one'), mem('b', 'two'), mem('c', 'new from the pass')];
+  assert.equal(carryOverUserEdits(before, loaded, result), result);
+});
+
+test('carryOverUserEdits removes a memory the user deleted during the pass', () => {
+  const before = snapshotForUserEdits([mem('a', 'one'), mem('b', 'two')]);
+  const current = [mem('a', 'one')];
+  const result = [mem('a', 'one'), mem('b', 'two'), mem('c', 'three')];
+  assert.deepEqual(
+    carryOverUserEdits(before, current, result).map((m) => m.id),
+    ['a', 'c'],
+  );
+});
+
+test('carryOverUserEdits keeps text the user edited during the pass', () => {
+  const before = snapshotForUserEdits([mem('a', 'one'), mem('b', 'two')]);
+  const current = [mem('a', 'one, corrected'), mem('b', 'two')];
+  const result = [{ ...mem('a', 'one'), confidence: 0.9 }, mem('b', 'two')];
+  const out = carryOverUserEdits(before, current, result);
+  assert.equal(out[0].content, 'one, corrected');
+  // Fields the pass computed are kept.
+  assert.equal(out[0].confidence, 0.9);
+});
+
+test('carryOverUserEdits appends a memory the user added during the pass', () => {
+  const before = snapshotForUserEdits([mem('a', 'one')]);
+  const current = [mem('a', 'one'), mem('u', 'added by hand')];
+  const result = [mem('a', 'one'), mem('c', 'new from the pass')];
+  assert.deepEqual(
+    carryOverUserEdits(before, current, result).map((m) => m.id),
+    ['a', 'c', 'u'],
+  );
+});
+
+test('carryOverUserEdits ignores entries whose id is not stable', () => {
+  // The same stored entry loaded twice without a stored id gets two random ids.
+  const before = snapshotForUserEdits([mem('rand1', 'no stored id')]);
+  const current = [mem('rand2', 'no stored id')];
+  const result = [mem('rand1', 'no stored id'), mem('c', 'new from the pass')];
+  assert.deepEqual(
+    carryOverUserEdits(before, current, result).map((m) => m.id),
+    ['rand1', 'c'],
+  );
+});
+
+test('carryOverUserEdits leaves a merged replacement alone', () => {
+  // The pass merged a and b into z. The user edited a meanwhile: there is no
+  // entry left to carry the edit into, and nothing is duplicated.
+  const before = snapshotForUserEdits([mem('a', 'one'), mem('b', 'two')]);
+  const current = [mem('a', 'one, corrected'), mem('b', 'two')];
+  const result = [mem('z', 'one and two')];
+  assert.deepEqual(carryOverUserEdits(before, current, result), [mem('z', 'one and two')]);
 });

@@ -81,6 +81,8 @@ import {
   sortByTimeline,
   trimByPriority,
   filterTriggersByFrequency,
+  snapshotForUserEdits,
+  carryOverUserEdits,
 } from './memory-utils.js';
 import { smLog } from './logging.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
@@ -302,6 +304,9 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
     if (!chatHistory.trim()) return 0;
 
     const existingAll = loadSessionMemories();
+    // What the list looked like when this pass loaded it, so that edits made
+    // in the panel while the model is working are not overwritten at save.
+    const loadedState = snapshotForUserEdits(existingAll);
 
     // Separate active from retired memories. Verification and merge operate only
     // on active entries; retired ones are preserved in storage for history but
@@ -452,7 +457,9 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
 
     const added = finalActive.filter((m) => !existingKeys.has(`${m.type}|${m.content}`)).length;
     if (abortCheck?.()) return 0;
-    await saveSessionMemories([...finalActive, ...updatedRetired]);
+    await saveSessionMemories(
+      carryOverUserEdits(loadedState, loadSessionMemories(), [...finalActive, ...updatedRetired]),
+    );
 
     return added;
   } catch (err) {
@@ -528,6 +535,8 @@ export async function consolidateSessionMemories(force = false, abortCheck = nul
   const thresholds = getSessionConsolidationThresholds(settings);
 
   const memories = loadSessionMemories();
+  // See extractSessionMemories: keeps panel edits made during the model calls.
+  const loadedState = snapshotForUserEdits(memories);
   let totalRemoved = 0;
   let dirty = false;
 
@@ -611,7 +620,9 @@ export async function consolidateSessionMemories(force = false, abortCheck = nul
       await saveSessionEntityRegistry(entityRegistry);
     }
 
-    await saveSessionMemories(finalMemories);
+    await saveSessionMemories(
+      carryOverUserEdits(loadedState, loadSessionMemories(), finalMemories),
+    );
   }
 
   return totalRemoved;
