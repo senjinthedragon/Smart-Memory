@@ -59,7 +59,7 @@ import {
   reconcileEntityRegistry,
 } from './graph-migration.js';
 import { buildSessionExtractionPrompt, buildSessionConsolidationPrompt } from './prompts.js';
-import { parseSessionOutput, formatChatExcerpt } from './parsers.js';
+import { parseSessionOutput, formatChatExcerpt, fillTemplate } from './parsers.js';
 import {
   batchVerify,
   getEmbeddingBatch,
@@ -710,7 +710,7 @@ export async function injectSessionMemories(updateTelemetry = false) {
   }
 
   const template = settings.session_template ?? 'Details from this session:\n{{session}}';
-  const sessionBlock = template.replace('{{session}}', formatSessionMemories(trimmed));
+  const sessionBlock = fillTemplate(template, 'session', formatSessionMemories(trimmed));
   const sceneStateBlock = buildCurrentSceneStateBlock(trimmed);
   const content = sceneStateBlock ? `${sceneStateBlock}\n${sessionBlock}` : sessionBlock;
   reportTierTrimStats(PROMPT_KEY_SESSION, estimateTokens(content), fullTokens);

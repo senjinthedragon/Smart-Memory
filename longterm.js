@@ -85,6 +85,7 @@ import {
   parseExtractionOutput,
   parseRelationshipDeltaResponse,
   formatChatExcerpt,
+  fillTemplate,
 } from './parsers.js';
 import {
   prioritizeMemories,
@@ -1119,7 +1120,7 @@ export async function injectMemories(characterName, updateTelemetry = false) {
     // When epistemic_secondhand_framing is false, non-witnessed memories are omitted.
   }
   const memoryText = memoryLines.join('\n');
-  const content = template.replace('{{memories}}', memoryText);
+  const content = fillTemplate(template, 'memories', memoryText);
 
   reportTierTrimStats(PROMPT_KEY_LONG, estimateTokens(content), fullTokens);
   setMacroContent(MACRO_NAMES.longterm, content);
@@ -1159,7 +1160,7 @@ export async function injectMemories(characterName, updateTelemetry = false) {
       return;
     }
     const triggeredText = triggeredLines.join('\n');
-    const triggeredContent = template.replace('{{memories}}', triggeredText);
+    const triggeredContent = fillTemplate(template, 'memories', triggeredText);
     setMacroContent(MACRO_NAMES.triggered, triggeredContent);
     if (isMacroActive(MACRO_NAMES.triggered)) {
       setExtensionPrompt(PROMPT_KEY_TRIGGERED, '', extension_prompt_types.NONE, 0);
@@ -1259,7 +1260,7 @@ export function injectRelationshipHistory(characterName, updateTelemetry = false
   if (lines.length === 0) return clear();
 
   const template = settings.relationships_template || 'Relationship history:\n{{relationships}}';
-  const content = template.replace('{{relationships}}', lines.join('\n'));
+  const content = fillTemplate(template, 'relationships', lines.join('\n'));
   reportTierTrimStats(PROMPT_KEY_RELATIONSHIPS, estimateTokens(content), fullTokens);
 
   setMacroContent(MACRO_NAMES.relationships, content);

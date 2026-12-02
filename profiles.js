@@ -60,7 +60,7 @@ import { loadCharacterMemories, formatMemoriesForPrompt } from './longterm.js';
 import { loadSessionMemories } from './session.js';
 import { loadCharacterEntityRegistry } from './graph-migration.js';
 import { buildProfileGenerationPrompt } from './prompts.js';
-import { parseProfileOutput } from './parsers.js';
+import { parseProfileOutput, fillTemplate } from './parsers.js';
 import { smLog } from './logging.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
@@ -268,7 +268,7 @@ export function injectProfiles(characterName) {
   }
 
   const template = settings.profiles_template ?? '{{profiles}}';
-  const content = template.replace('{{profiles}}', text);
+  const content = fillTemplate(template, 'profiles', text);
   reportTierTrimStats(PROMPT_KEY_PROFILES, estimateTokens(content), fullTokens);
 
   setMacroContent(MACRO_NAMES.profiles, content);

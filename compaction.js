@@ -40,7 +40,7 @@ import { getContext, extension_settings } from '../../../extensions.js';
 import { getTokenCountAsync } from '../../../tokenizers.js';
 import { estimateTokens, MODULE_NAME, PROMPT_KEY_SHORT, META_KEY } from './constants.js';
 import { buildSummaryPrompt, buildUpdateSummaryPrompt } from './prompts.js';
-import { formatSummary } from './parsers.js';
+import { formatSummary, fillTemplate } from './parsers.js';
 import { loadCharacterMemories } from './longterm.js';
 import { loadSessionMemories } from './session.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
@@ -188,9 +188,11 @@ export async function runCompaction({ includeLastMessage = false } = {}) {
 
       if (!newEvents.trim()) return existingSummary;
 
-      const updatePrompt = buildUpdateSummaryPrompt(storedMemories)
-        .replace('{{existing_summary}}', existingSummary)
-        .replace('{{new_events}}', newEvents);
+      const updatePrompt = fillTemplate(
+        fillTemplate(buildUpdateSummaryPrompt(storedMemories), 'existing_summary', existingSummary),
+        'new_events',
+        newEvents,
+      );
 
       raw = await generateMemorySummarize(updatePrompt, {
         responseLength: settings.compaction_response_length || 2000,
@@ -269,7 +271,7 @@ export function injectSummary(summary) {
   }
 
   const template = settings.compaction_template || 'Story so far:\n{{summary}}';
-  const content = template.replace('{{summary}}', summaryText);
+  const content = fillTemplate(template, 'summary', summaryText);
   reportTierTrimStats(PROMPT_KEY_SHORT, estimateTokens(content), fullTokens);
 
   setMacroContent(MACRO_NAMES.shortterm, content);

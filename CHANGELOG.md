@@ -48,6 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   re-injected every tier and had half of what it set overwritten a moment
   later. The shift is now applied at injection time and the settings are
   never touched.
+- **Memories and summaries containing a dollar sign are no longer
+  garbled in the prompt.** Text such as `$'`, `$&` or `$$` inside a memory,
+  a summary, a profile or the canon was treated as a formatting
+  instruction when the text was placed into its injection template. The
+  result could be a doubled dollar sign collapsing to one, or a copy of
+  the surrounding template pasted into the middle of the text.
 - **Edits made in the memory panels during a memory pass are no longer
   undone.** Extraction and consolidation loaded the memory list, waited on
   the model, then saved their own copy of the list over whatever was

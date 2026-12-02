@@ -10,6 +10,7 @@ import {
   findLatestExchangeStart,
   fitExcerpt,
   formatChatExcerpt,
+  fillTemplate,
   parseTriggerBatchResponse,
   parseProfileOutput,
 } from '../parsers.js';
@@ -713,4 +714,21 @@ test('parseTriggerBatchResponse: drops words already in that memory and keeps th
 test('parseTriggerBatchResponse: empty response gives one empty list per memory', () => {
   assert.deepEqual(parseTriggerBatchResponse('', ['a', 'b']), [[], []]);
   assert.deepEqual(parseTriggerBatchResponse(null, []), []);
+});
+
+// =========================================================================
+// fillTemplate
+// =========================================================================
+
+test('fillTemplate: inserts text literally, including $ sequences', () => {
+  const template = 'Before\n{{memories}}\nAfter';
+  const text = "It cost $& and $' and $` and $$ and $1.";
+  assert.equal(fillTemplate(template, 'memories', text), `Before\n${text}\nAfter`);
+});
+
+test('fillTemplate: fills only the first placeholder and tolerates missing input', () => {
+  assert.equal(fillTemplate('{{a}} {{a}}', 'a', 'x'), 'x {{a}}');
+  assert.equal(fillTemplate('no placeholder', 'a', 'x'), 'no placeholder');
+  assert.equal(fillTemplate('[{{a}}]', 'a', null), '[]');
+  assert.equal(fillTemplate(null, 'a', 'x'), '');
 });

@@ -42,6 +42,7 @@
  * parseStateCardResponse         - parses structured current-state field output into a Map of key -> fields
  * fitExcerpt                     - joins formatted messages into one excerpt that fits a character budget, keeping the opening and the ending
  * formatChatExcerpt              - formats chat messages as "Name: text" paragraphs for a prompt and fits them to a character budget
+ * fillTemplate                   - puts text into a {{placeholder}} of a template without interpreting $ sequences in the text
  *
  * All new memory objects produced by the parse functions carry the full graph
  * field set (id, source_messages, entities, time_scope, valid_from, valid_to,
@@ -435,6 +436,24 @@ export function formatChatExcerpt(messages, maxChars = Infinity, headShare = 0) 
     .filter((m) => m && m.mes && !m.is_system)
     .map((m) => `${m.name}: ${m.mes}`);
   return fitExcerpt(parts, maxChars, headShare);
+}
+
+/**
+ * Puts text into the {{name}} placeholder of a template.
+ *
+ * String.replace with a string as its second argument treats "$&", "$'",
+ * "$`", "$$" and "$1" in that string as instructions, so chat text or a memory
+ * that happens to contain one (a price, a shell prompt, a regex) comes out
+ * mangled or duplicated. Passing the text through a function avoids that.
+ * Only the first occurrence of the placeholder is filled, as before.
+ *
+ * @param {string} template - Template containing the placeholder.
+ * @param {string} name - Placeholder name without the braces.
+ * @param {string} text - Text to insert, taken literally.
+ * @returns {string}
+ */
+export function fillTemplate(template, name, text) {
+  return String(template ?? '').replace(`{{${name}}}`, () => String(text ?? ''));
 }
 
 // ---- Summary formatting -------------------------------------------------

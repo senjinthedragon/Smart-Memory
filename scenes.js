@@ -68,6 +68,7 @@ import {
   detectSceneBreakHeuristic,
   findLatestExchangeStart,
   formatChatExcerpt,
+  fillTemplate,
 } from './parsers.js';
 import { smLog } from './logging.js';
 import { getEmbeddingBatch, cosineSimilarity } from './embeddings.js';
@@ -274,7 +275,7 @@ export async function summarizeScene(sceneMessages) {
     if (!sceneText.trim()) return null;
 
     // A function replacement keeps "$" sequences in the chat text literal.
-    const prompt = SCENE_SUMMARY_PROMPT.replace('{{scene_text}}', () => sceneText);
+    const prompt = fillTemplate(SCENE_SUMMARY_PROMPT, 'scene_text', sceneText);
 
     const response = await generateMemoryExtract(prompt, {
       responseLength: settings.scene_summary_length ?? 200,
