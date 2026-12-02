@@ -110,6 +110,23 @@ export const MEMORY_GENERATION_BUDGET = 8192;
 export const MAX_RETIRED_POOL = 100;
 
 /**
+ * Character budget for the chat excerpt in an extraction prompt (session,
+ * long-term, relationships, arcs, state ledger). About 6000 tokens. When the
+ * messages in the extraction window are longer than this, the most recent
+ * ones are kept. Without a bound, a window of long messages produces a prompt
+ * larger than the model's context, and the backend silently cuts off the
+ * start of it - which is where the instructions are.
+ */
+export const EXTRACTION_MAX_CHARS = 24000;
+
+/**
+ * How many recent messages the automatic arc extraction pass reads. Open arcs
+ * are passed to the model separately, so it only needs enough of the chat to
+ * notice new threads and resolved ones.
+ */
+export const ARC_WINDOW_MESSAGES = 30;
+
+/**
  * Character budget for the scene text sent to the scene summary prompt.
  * A scene that is longer keeps its opening and its ending (see fitExcerpt).
  * About 2000 tokens: enough for a 2-3 sentence summary to cover the scene

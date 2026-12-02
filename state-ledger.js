@@ -44,9 +44,15 @@ import {
   extension_prompt_roles,
 } from '../../../../script.js';
 import { getContext, extension_settings } from '../../../extensions.js';
-import { MODULE_NAME, META_KEY, PROMPT_KEY_STATE_LEDGER, estimateTokens } from './constants.js';
+import {
+  MODULE_NAME,
+  META_KEY,
+  PROMPT_KEY_STATE_LEDGER,
+  EXTRACTION_MAX_CHARS,
+  estimateTokens,
+} from './constants.js';
 import { buildStateCardPrompt } from './prompts.js';
-import { parseStateCardResponse } from './parsers.js';
+import { parseStateCardResponse, formatChatExcerpt } from './parsers.js';
 import { loadCharacterEntityRegistry, loadSessionEntityRegistry } from './graph-migration.js';
 import { generateMemoryExtract } from './generate.js';
 import { smLog } from './logging.js';
@@ -217,10 +223,7 @@ export async function runStateCardExtraction(characterName, messages, abortCheck
   if (!isStateLedgerEnabled()) return 0;
 
   try {
-    const chatExcerpt = messages
-      .filter((m) => m.mes && !m.is_system)
-      .map((m) => `${m.name}: ${m.mes}`)
-      .join('\n\n');
+    const chatExcerpt = formatChatExcerpt(messages, EXTRACTION_MAX_CHARS);
 
     if (!chatExcerpt.trim()) return 0;
 

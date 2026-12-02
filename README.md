@@ -362,12 +362,14 @@ You can toggle read-only on and off multiple times in the same chat; each window
 
 Each memory tier has its own **Extract Now** or **Extract** button that processes a recent window of messages - not the full chat. Useful for pulling in the latest exchanges outside the automatic schedule.
 
-| Button                | Window                           |
-| --------------------- | -------------------------------- |
-| Long-term Extract Now | Last 20 messages                 |
-| Session Extract Now   | Last 40 messages                 |
-| Extract Arcs Now      | Last 100 messages                |
-| Extract Scene         | Scene buffer or last 40 messages |
+| Button                | Window                                    |
+| --------------------- | ----------------------------------------- |
+| Long-term Extract Now | Last 20 messages                          |
+| Session Extract Now   | Last 40 messages                          |
+| Extract Arcs Now      | Last 100 messages                         |
+| Extract Scene         | The scene in progress or last 40 messages |
+
+Every window is also limited to about 6000 tokens of chat text. When the messages in a window are longer than that, the most recent ones are used. This keeps an extraction prompt inside the model's context window however long the individual messages are.
 
 For the full chat backlog, use **Memorize Chat** instead.
 

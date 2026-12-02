@@ -49,6 +49,7 @@ import {
   PROMPT_KEY_SESSION,
   SESSION_TYPES,
   MAX_RETIRED_POOL,
+  EXTRACTION_MAX_CHARS,
 } from './constants.js';
 import {
   applyGraphDefaults,
@@ -62,7 +63,7 @@ import {
   buildSessionConsolidationPrompt,
   buildTriggerGenerationPrompt,
 } from './prompts.js';
-import { parseSessionOutput, parseTriggerResponse } from './parsers.js';
+import { parseSessionOutput, parseTriggerResponse, formatChatExcerpt } from './parsers.js';
 import {
   batchVerify,
   getEmbeddingBatch,
@@ -296,10 +297,7 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
   if (!settings.session_enabled) return 0;
 
   try {
-    const chatHistory = recentMessages
-      .filter((m) => m.mes && !m.is_system)
-      .map((m) => `${m.name}: ${m.mes}`)
-      .join('\n\n');
+    const chatHistory = formatChatExcerpt(recentMessages, EXTRACTION_MAX_CHARS);
 
     if (!chatHistory.trim()) return 0;
 

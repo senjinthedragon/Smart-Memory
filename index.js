@@ -61,6 +61,7 @@ import {
   PROMPT_KEY_RELATIONSHIPS,
   PROMPT_KEY_EPISTEMIC,
   PROMPT_KEY_STATE_LEDGER,
+  ARC_WINDOW_MESSAGES,
 } from './constants.js';
 import { memory_sources, abortCurrentMemoryGeneration, getMemoryCallTotals } from './generate.js';
 import { SlashCommandParser } from '../../../slash-commands/SlashCommandParser.js';
@@ -646,8 +647,10 @@ async function onCharacterMessageRendered(messageId, type) {
           // that starts from just after the last processed message so already-seen
           // messages are not re-fed on every pass. A minimum of extractEvery * 2
           // messages is always included so the model has enough context to make
-          // meaningful distinctions. Arc extraction uses a fixed wide window to
-          // catch threads that were introduced earlier in the session.
+          // meaningful distinctions. Arc extraction uses its own fixed window
+          // (ARC_WINDOW_MESSAGES) so a thread that took a few exchanges to take
+          // shape is still seen. Every window is fitted to a character budget
+          // inside the extractor, so long messages cannot overflow the context.
           const lastExtractCutoff = context.chatMetadata?.[META_KEY]?.lastExtractCutoff ?? null;
           const sessionWindow = getSmartExtractionWindow(
             context.chat,
@@ -834,7 +837,7 @@ async function onCharacterMessageRendered(messageId, type) {
               // arcs opened earlier in the session, but is capped to avoid overflowing
               // the model's context on long chats. Existing arcs are passed to the
               // prompt so resolution still works even outside this window.
-              const arcWindow = getStableExtractionWindow(context.chat, 100);
+              const arcWindow = getStableExtractionWindow(context.chat, ARC_WINDOW_MESSAGES);
               const count = await extractArcs(arcWindow, characterName, chatChanged).catch(
                 (err) => {
                   console.error('[SmartMemory] Arc extraction error:', err);
@@ -1744,7 +1747,7 @@ async function onGroupWrapperFinished({ type } = {}) {
               const arcSummaryCountBefore = settings.arcs_enabled ? loadArcSummaries().length : 0;
 
               if (settings.arcs_enabled && !isFreshStart()) {
-                const arcWindow = getStableExtractionWindow(context.chat, 100);
+                const arcWindow = getStableExtractionWindow(context.chat, ARC_WINDOW_MESSAGES);
                 const count = await extractArcs(arcWindow, null, chatChanged).catch((err) => {
                   console.error('[SmartMemory] Arc extraction error:', err);
                   return 0;

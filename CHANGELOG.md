@@ -38,6 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a position and survives reloads. Chats that already hold a wrong scene
   keep it until it is pushed out by new ones or deleted in the Scene History
   panel; Memorize Chat rebuilds the list.
+- **Extraction prompts can no longer outgrow the model's context.** Story
+  arc extraction sent the last 100 messages on every pass with no size
+  limit, which reached 46,000 tokens in a 52-message chat on a 32K model.
+  The backend then cuts off the start of the prompt, which is where the
+  instructions are. The chat text in every extraction prompt (session,
+  long-term, relationships, arcs, state ledger) is now limited to about
+  6000 tokens, keeping the most recent messages, and the automatic arc pass
+  reads the last 30 messages instead of 100. Thanks to Logarithm5314 for
+  the report. (#13)
 - **Perspectives & Secrets no longer reads the whole chat at every scene
   break.** It received the same oversized message list, so on a long chat
   each scene break sent the entire story to the memory model in one prompt.

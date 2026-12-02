@@ -59,7 +59,11 @@ import {
   generateMemoryId,
 } from './constants.js';
 import { buildEpistemicExtractionPrompt } from './prompts.js';
-import { parseEpistemicResponse, parseEpistemicRetireIndices, fitExcerpt } from './parsers.js';
+import {
+  parseEpistemicResponse,
+  parseEpistemicRetireIndices,
+  formatChatExcerpt,
+} from './parsers.js';
 import { getSceneParticipants } from './scenes.js';
 import { generateMemoryExtract } from './generate.js';
 import { getEmbeddingBatch, cosineSimilarity } from './embeddings.js';
@@ -268,10 +272,7 @@ export async function extractEpistemicKnowledge(
     // A very long scene keeps its opening and its ending so the prompt stays
     // within reach of local models. Participants are still taken from the
     // whole scene.
-    const chatExcerpt = fitExcerpt(
-      sceneMessages.filter((m) => m.mes && !m.is_system).map((m) => `${m.name}: ${m.mes}`),
-      EPISTEMIC_SCENE_MAX_CHARS,
-    );
+    const chatExcerpt = formatChatExcerpt(sceneMessages, EPISTEMIC_SCENE_MAX_CHARS, 0.25);
 
     if (!chatExcerpt.trim()) return 0;
 

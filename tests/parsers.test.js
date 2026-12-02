@@ -9,6 +9,7 @@ import {
   detectSceneBreakHeuristic,
   findLatestExchangeStart,
   fitExcerpt,
+  formatChatExcerpt,
   parseProfileOutput,
 } from '../parsers.js';
 
@@ -627,4 +628,32 @@ test('fitExcerpt: cuts an oversized message instead of dropping it', () => {
   const two = fitExcerpt(['A'.repeat(5000), 'B'.repeat(5000)], 1000);
   assert.ok(two.startsWith('AA'));
   assert.ok(two.endsWith('BB'));
+});
+
+// =========================================================================
+// formatChatExcerpt
+// =========================================================================
+
+test('formatChatExcerpt: formats messages and skips system and empty ones', () => {
+  const messages = [
+    { name: 'Elara', mes: 'Hello.' },
+    { name: 'System', mes: 'hidden', is_system: true },
+    { name: 'Finn', mes: '' },
+    { name: 'Finn', mes: 'Hi.' },
+  ];
+  assert.equal(formatChatExcerpt(messages), 'Elara: Hello.\n\nFinn: Hi.');
+  assert.equal(formatChatExcerpt([]), '');
+  assert.equal(formatChatExcerpt(null), '');
+});
+
+test('formatChatExcerpt: keeps the most recent messages when over budget', () => {
+  const messages = Array.from({ length: 30 }, (_, i) => ({
+    name: 'A',
+    mes: `${i} ${'x'.repeat(200)}`,
+  }));
+  const out = formatChatExcerpt(messages, 1000);
+  assert.ok(out.length <= 1010);
+  assert.ok(out.startsWith('[...]'));
+  assert.ok(out.includes('A: 29 '));
+  assert.ok(!out.includes('A: 0 '));
 });

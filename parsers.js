@@ -40,6 +40,7 @@
  * parseEpistemicRetireIndices     - extracts the set of 1-based entry indices the model flagged for retirement
  * parseStateCardResponse         - parses structured current-state field output into a Map of key -> fields
  * fitExcerpt                     - joins formatted messages into one excerpt that fits a character budget, keeping the opening and the ending
+ * formatChatExcerpt              - formats chat messages as "Name: text" paragraphs for a prompt and fits them to a character budget
  *
  * All new memory objects produced by the parse functions carry the full graph
  * field set (id, source_messages, entities, time_scope, valid_from, valid_to,
@@ -412,6 +413,27 @@ export function fitExcerpt(parts, maxChars, headShare = 0.25) {
   }
 
   return [...head, '[...]', ...tail].join(SEP);
+}
+
+/**
+ * Formats chat messages as "Name: text" paragraphs for a prompt, skipping
+ * system and empty messages, and fits the result to a character budget.
+ *
+ * Every prompt that reads the chat goes through here, so no prompt can grow
+ * past what a model's context can hold just because the messages are long.
+ * By default the most recent messages are kept when the budget is exceeded;
+ * pass a head share to also keep the opening (see fitExcerpt).
+ *
+ * @param {Array<{name?: string, mes?: string, is_system?: boolean}>} messages - Chat messages, oldest first.
+ * @param {number} [maxChars=Infinity] - Approximate character budget for the excerpt.
+ * @param {number} [headShare=0] - Share of the budget kept for the opening messages.
+ * @returns {string} The formatted excerpt. Empty when there is nothing to format.
+ */
+export function formatChatExcerpt(messages, maxChars = Infinity, headShare = 0) {
+  const parts = (messages ?? [])
+    .filter((m) => m && m.mes && !m.is_system)
+    .map((m) => `${m.name}: ${m.mes}`);
+  return fitExcerpt(parts, maxChars, headShare);
 }
 
 // ---- Summary formatting -------------------------------------------------

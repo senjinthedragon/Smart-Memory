@@ -56,9 +56,15 @@ import {
 } from '../../../../script.js';
 import { generateMemoryExtract } from './generate.js';
 import { getContext, extension_settings } from '../../../extensions.js';
-import { estimateTokens, MODULE_NAME, META_KEY, PROMPT_KEY_ARCS } from './constants.js';
+import {
+  estimateTokens,
+  MODULE_NAME,
+  META_KEY,
+  PROMPT_KEY_ARCS,
+  EXTRACTION_MAX_CHARS,
+} from './constants.js';
 import { buildArcExtractionPrompt, buildArcSummaryPrompt } from './prompts.js';
-import { parseArcOutput } from './parsers.js';
+import { parseArcOutput, formatChatExcerpt } from './parsers.js';
 import { loadSceneHistory } from './scenes.js';
 import { loadSessionMemories } from './session.js';
 import { smLog } from './logging.js';
@@ -643,10 +649,11 @@ export async function generateArcSummary(arcContent) {
 // ---- Extraction ---------------------------------------------------------
 
 /**
- * Extracts story arcs from the full conversation via the model, resolves any
- * arcs the model flags as closed, and persists the updated arc list.
- * Returns the count of new arcs added.
- * @param {Array} messages - Full context.chat array.
+ * Extracts story arcs from a window of the conversation via the model,
+ * resolves any arcs the model flags as closed, and persists the updated arc
+ * list. Returns the count of new arcs added. The window is fitted to
+ * EXTRACTION_MAX_CHARS, keeping the most recent messages.
+ * @param {Array} messages - Recent chat messages, oldest first.
  * @param {string|null} [characterName] - Active character, used to clean persistent arcs when resolved.
  * @param {Function|null} [abortCheck] - Optional zero-arg function; if it returns true the function
  *   bails out before any chatMetadata write. Used by the automatic extraction path to abort when
@@ -658,10 +665,7 @@ export async function extractArcs(messages, characterName = null, abortCheck = n
   if (!settings.arcs_enabled) return 0;
 
   try {
-    const chatHistory = messages
-      .filter((m) => m.mes && !m.is_system)
-      .map((m) => `${m.name}: ${m.mes}`)
-      .join('\n\n');
+    const chatHistory = formatChatExcerpt(messages, EXTRACTION_MAX_CHARS);
 
     if (!chatHistory.trim()) return 0;
 

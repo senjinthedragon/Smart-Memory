@@ -63,7 +63,11 @@ import {
   SCENE_FALLBACK_MESSAGES,
 } from './constants.js';
 import { buildSceneDetectPrompt, SCENE_SUMMARY_PROMPT } from './prompts.js';
-import { detectSceneBreakHeuristic, findLatestExchangeStart, fitExcerpt } from './parsers.js';
+import {
+  detectSceneBreakHeuristic,
+  findLatestExchangeStart,
+  formatChatExcerpt,
+} from './parsers.js';
 import { smLog } from './logging.js';
 import { getEmbeddingBatch, cosineSimilarity } from './embeddings.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
@@ -264,10 +268,7 @@ export async function summarizeScene(sceneMessages) {
     // A long scene keeps its opening and its ending so the summary covers how
     // it began and how it concluded while the prompt stays affordable on
     // local hardware.
-    const sceneText = fitExcerpt(
-      sceneMessages.filter((m) => m.mes && !m.is_system).map((m) => `${m.name}: ${m.mes}`),
-      SCENE_SUMMARY_MAX_CHARS,
-    );
+    const sceneText = formatChatExcerpt(sceneMessages, SCENE_SUMMARY_MAX_CHARS, 0.25);
 
     if (!sceneText.trim()) return null;
 

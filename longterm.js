@@ -66,6 +66,7 @@ import {
   MEMORY_TYPES,
   META_KEY,
   MAX_RETIRED_POOL,
+  EXTRACTION_MAX_CHARS,
 } from './constants.js';
 import {
   applyGraphDefaults,
@@ -85,6 +86,7 @@ import {
   parseExtractionOutput,
   parseTriggerResponse,
   parseRelationshipDeltaResponse,
+  formatChatExcerpt,
 } from './parsers.js';
 import {
   prioritizeMemories,
@@ -449,10 +451,7 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
   if (!settings.longterm_enabled || !characterName) return 0;
 
   try {
-    const chatHistory = recentMessages
-      .filter((m) => m.mes && !m.is_system)
-      .map((m) => `${m.name}: ${m.mes}`)
-      .join('\n\n');
+    const chatHistory = formatChatExcerpt(recentMessages, EXTRACTION_MAX_CHARS);
 
     if (!chatHistory.trim()) return 0;
 
