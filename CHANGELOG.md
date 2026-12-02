@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   6000 tokens, keeping the most recent messages, and the automatic arc pass
   reads the last 30 messages instead of 100. Thanks to Logarithm5314 for
   the report. (#13)
+- **Relationship History no longer calls the model when it is switched
+  off.** The checkbox only stopped the injection. The extraction call still
+  ran on every pass and kept filling the stored history. Thanks to
+  kenderbard for the report. (#11)
 - **Perspectives & Secrets no longer reads the whole chat at every scene
   break.** It received the same oversized message list, so on a long chat
   each scene break sent the entire story to the memory model in one prompt.

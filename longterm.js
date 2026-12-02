@@ -629,7 +629,9 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
     // Relationship delta extraction: runs after memory extraction so newly
     // added memories are already in finalActive and entity names are known.
     // Sequential like trigger generation to avoid OOM on limited VRAM.
-    {
+    // Skipped entirely when Relationship History is switched off - the toggle
+    // covers the model call, not only the injection.
+    if (settings.relationships_enabled ?? true) {
       const relHistory = loadRelationshipHistory(characterName);
 
       // Build the current-state string from stored history for the prompt baseline.
