@@ -172,7 +172,8 @@ import {
   initTooltips,
   initTypePickers,
 } from './ui.js';
-import { defaultSettings, loadSettings, bindSettingsUI, autoTuneBudgets } from './settings.js';
+import { defaultSettings, loadSettings, bindSettingsUI } from './settings.js';
+import { autoTuneBudgets } from './budgets.js';
 import { clearTierTrimStats, resetTrimToastFlag, markChatLoadComplete } from './trim-stats.js';
 
 // ---- Module-level state -------------------------------------------------
