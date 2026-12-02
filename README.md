@@ -323,7 +323,7 @@ Reads the full chat history and builds memories from it - long-term facts, sessi
 
 In group chats, Memorize Chat processes all active group members - not just the one currently selected. Each character gets their own pass through the messages, their own memories, and their own profiles at the end.
 
-A **Cancel** button appears during processing. Cancelling stops cleanly between chunks - anything processed so far is saved.
+A **Cancel** button appears during processing. Cancelling stops right away: with Ollama or an OpenAI-compatible memory model the call in progress is aborted, with the main API the run stops when the current call returns. Anything processed so far is saved, and the chunk that was interrupted is picked up again next time. Switching to another chat also stops the run.
 
 If memories already exist for one or more characters, a confirmation prompt appears before processing begins. Running Memorize Chat repeatedly on the same chat can introduce near-duplicate entries. Use **Forget This Chat** first if you want a clean re-run.
 

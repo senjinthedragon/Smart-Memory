@@ -38,6 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a position and survives reloads. Chats that already hold a wrong scene
   keep it until it is pushed out by new ones or deleted in the Scene History
   panel; Memorize Chat rebuilds the list.
+- **Switching chats during Memorize Chat no longer copies one chat's
+  memories into another.** The run only looked at a shared "cancelled"
+  flag at the start of each chunk. Opening another chat while it worked
+  let the chunk in progress finish against the new chat: its session
+  memories, story arcs, state cards and scene history were written there,
+  the old character's memories were injected into the new chat's prompt,
+  and the running locks of the new chat were released under it. Each run
+  now knows which chat it belongs to, checks after every step, and touches
+  nothing once that chat is no longer open.
 - **Your token budgets are no longer rewritten while a memory pass runs.**
   A pass shifts the budgets a little toward what the current turn needs
   (more session detail in an action scene, more long-term in dialogue).
@@ -113,6 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to two minutes thinking now takes under two seconds, with comparable
   keywords. Choose "Always think" in the new Thinking setting to restore
   the old behaviour.
+- **Cancel stops Memorize Chat at once.** It used to wait for the chunk in
+  progress to finish every remaining step, which on a local model could be
+  many minutes. The model call in flight is now aborted and the remaining
+  steps are skipped. The interrupted chunk is not counted as processed, so
+  nothing is missed when you run it again or play on.
 - **Trigger keywords are requested for several memories in one call.**
   With model-suggested triggers on (Profile B, or the option under
   Long-term memory), every new memory used to cost its own model call. A

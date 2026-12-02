@@ -53,7 +53,12 @@ import {
   SCENE_FALLBACK_MESSAGES,
   generateMemoryId,
 } from './constants.js';
-import { memory_sources, thinking_modes, fetchOllamaModels } from './generate.js';
+import {
+  memory_sources,
+  thinking_modes,
+  fetchOllamaModels,
+  abortCurrentMemoryGeneration,
+} from './generate.js';
 import { runCompaction, injectSummary, loadAndInjectSummary } from './compaction.js';
 import {
   extractAndStoreMemories,
@@ -701,6 +706,12 @@ function showError(operation, err) {
 export function bindSettingsUI(ctrl) {
   const s = extension_settings[MODULE_NAME];
 
+  // The Memorize Chat run in progress, if any. Each run has its own token so
+  // that Cancel and a chat change stop that run for good. The shared flags
+  // cannot do this: a chat change resets them for the newly opened chat while
+  // the old run is still waiting on the model.
+  let activeCatchUp = null;
+
   /**
    * Returns true and shows a warning toast if a catch-up or compaction is
    * currently running. Use this to block manual extract/clear buttons that
@@ -708,7 +719,9 @@ export function bindSettingsUI(ctrl) {
    * @returns {boolean}
    */
   function isCatchUpRunning() {
-    if (ctrl.extractionRunning || ctrl.compactionRunning) {
+    // activeCatchUp also covers a run whose chat was left and that is still
+    // finishing its last model call.
+    if (ctrl.extractionRunning || ctrl.compactionRunning || activeCatchUp) {
       toastr.warning(
         'Cannot do this while Memorize Chat is running. Cancel it first.',
         'Smart Memory',
@@ -2451,7 +2464,7 @@ export function bindSettingsUI(ctrl) {
   // from the configured context size at the time catch-up runs - see below.
 
   $('#sm_catch_up').on('click', async function () {
-    if (ctrl.extractionRunning || ctrl.compactionRunning) {
+    if (ctrl.extractionRunning || ctrl.compactionRunning || activeCatchUp) {
       toastr.warning('An extraction is already running.', 'Smart Memory', { timeOut: 3000 });
       return;
     }
@@ -2496,7 +2509,21 @@ export function bindSettingsUI(ctrl) {
     // extractionRunning is set.
     ctrl.extractionRunning = true;
     ctrl.compactionRunning = true;
+    // index.js sets this flag on every chat change or reload. From here on it
+    // being true means the chat this run belongs to is no longer the open one.
     ctrl.catchUpCancelled = false;
+    const run = { chatId: getContext().chatId, cancelled: false, chatLeft: false };
+    activeCatchUp = run;
+    // Both checks latch: once true they stay true, so nothing that happens
+    // later (the user returning to the chat, a flag being reset) revives a run.
+    // chatLeft: the run must not touch chat data, injections or panels again.
+    const chatLeft = () => {
+      if (ctrl.catchUpCancelled || getContext().chatId !== run.chatId) run.chatLeft = true;
+      return run.chatLeft;
+    };
+    // stopped: no further model calls or writes. Passed to the tier functions
+    // as their abort check so a write after a slow model call is skipped too.
+    const stopped = () => run.cancelled || chatLeft();
     $('#sm_catch_up').hide();
     $('#sm_cancel_catch_up').show().prop('disabled', false);
 
@@ -2524,7 +2551,7 @@ export function bindSettingsUI(ctrl) {
       const catchUpTokenBudget = Math.max(500, Math.floor(getMaxContextSize(0) * 0.35));
       let i = 0;
       while (i < total) {
-        if (ctrl.catchUpCancelled) break;
+        if (stopped()) break;
 
         // Yield to the browser event loop at the start of each chunk so the
         // UI remains responsive and the cancel button stays clickable even
@@ -2551,6 +2578,7 @@ export function bindSettingsUI(ctrl) {
 
         if (settings.longterm_enabled && !isFreshStart()) {
           for (const name of catchUpCharacterNames) {
+            if (stopped()) break;
             // Filter chunk to this character's messages + user messages, matching
             // the Phase 2 per-character window filtering used in automatic extraction.
             const nameChunk = catchUpContext.groupId
@@ -2565,7 +2593,7 @@ export function bindSettingsUI(ctrl) {
             });
             // Consolidate after each chunk so near-duplicates are collapsed before
             // the next chunk can add more similar entries.
-            if (settings.consolidation_enabled) {
+            if (settings.consolidation_enabled && !stopped()) {
               setStatusMessage(`Catching up... (${i}/${total} messages - consolidating ${name})`);
               await consolidateMemories(name).catch((err) => {
                 console.error('[SmartMemory] Catch-up long-term consolidation error (chunk):', err);
@@ -2573,28 +2601,35 @@ export function bindSettingsUI(ctrl) {
             }
           }
         }
-        if (settings.session_enabled && !isFreshStart()) {
+        if (!stopped() && settings.session_enabled && !isFreshStart()) {
           setStatusMessage(`Catching up... (${i}/${total} messages - extracting session)`);
-          await extractSessionMemories(chunk).catch((err) => {
+          await extractSessionMemories(chunk, stopped).catch((err) => {
             console.error('[SmartMemory] Catch-up session extraction error (chunk):', err);
           });
-          setStatusMessage(`Catching up... (${i}/${total} messages - consolidating session)`);
-          await consolidateSessionMemories().catch((err) => {
-            console.error('[SmartMemory] Catch-up session consolidation error (chunk):', err);
-          });
+          if (!stopped()) {
+            setStatusMessage(`Catching up... (${i}/${total} messages - consolidating session)`);
+            await consolidateSessionMemories(false, stopped).catch((err) => {
+              console.error('[SmartMemory] Catch-up session consolidation error (chunk):', err);
+            });
+          }
         }
-        if (settings.arcs_enabled && !isFreshStart()) {
+        if (!stopped() && settings.arcs_enabled && !isFreshStart()) {
           setStatusMessage(`Catching up... (${i}/${total} messages - extracting arcs)`);
-          await extractArcs(chunk, characterName).catch((err) => {
+          await extractArcs(chunk, characterName, stopped).catch((err) => {
             console.error('[SmartMemory] Catch-up arc extraction error (chunk):', err);
           });
         }
-        if (isStateLedgerEnabled() && !isFreshStart()) {
+        if (!stopped() && isStateLedgerEnabled() && !isFreshStart()) {
           setStatusMessage(`Catching up... (${i}/${total} messages - updating state ledger)`);
-          await runStateCardExtraction(characterName, chunk).catch((err) => {
+          await runStateCardExtraction(characterName, chunk, stopped).catch((err) => {
             console.error('[SmartMemory] Catch-up state ledger extraction error (chunk):', err);
           });
         }
+
+        // A chunk that was interrupted is not counted as processed: leave the
+        // extraction cutoff where it was. If the chat was left, the injection
+        // slots and panels now belong to another chat.
+        if (stopped()) break;
 
         // Re-inject after each chunk so the token display reflects what is
         // actually stored, not just what was injected before catch-up started.
@@ -2643,7 +2678,7 @@ export function bindSettingsUI(ctrl) {
         i += chunk.length;
       }
 
-      if (!ctrl.catchUpCancelled) {
+      if (!stopped()) {
         // Scene: walk through the full chat detecting and summarizing scenes.
         // When scene_ai_detect is enabled, AI detection runs on each AI message
         // (matching normal flow). When disabled, the heuristic is used instead.
@@ -2672,7 +2707,7 @@ export function bindSettingsUI(ctrl) {
           };
 
           for (let msgIdx = 0; msgIdx < allMessages.length; msgIdx++) {
-            if (ctrl.catchUpCancelled) break;
+            if (stopped()) break;
             const msg = allMessages[msgIdx];
 
             const msgText = msg.mes ?? '';
@@ -2713,7 +2748,7 @@ export function bindSettingsUI(ctrl) {
                 });
                 if (sceneHistory.length > max) sceneHistory.splice(0, sceneHistory.length - max);
               }
-              if (isEpistemicEnabled() && !isFreshStart()) {
+              if (!stopped() && isEpistemicEnabled() && !isFreshStart()) {
                 setStatusMessage(
                   `Summarizing scene ${sceneCount}... (extracting epistemic knowledge)`,
                 );
@@ -2728,7 +2763,7 @@ export function bindSettingsUI(ctrl) {
 
           // Summarize any remaining messages after the last break as the current scene.
           let tailArchived = false;
-          if (!ctrl.catchUpCancelled && sceneBuffer.length >= minMessages) {
+          if (!stopped() && sceneBuffer.length >= minMessages) {
             const sceneSummary = await summarizeScene(sceneBuffer).catch((err) => {
               console.error('[SmartMemory] Catch-up final scene summary failed:', err);
               return null;
@@ -2737,7 +2772,7 @@ export function bindSettingsUI(ctrl) {
               sceneHistory.push({ summary: sceneSummary, ts: Date.now(), source_memory_ids: [] });
               if (sceneHistory.length > max) sceneHistory.splice(0, sceneHistory.length - max);
             }
-            if (isEpistemicEnabled() && !isFreshStart()) {
+            if (!stopped() && isEpistemicEnabled() && !isFreshStart()) {
               setStatusMessage('Extracting epistemic knowledge from final scene...');
               await extractEpistemicKnowledge(sceneBuffer, characterName).catch((err) => {
                 console.error('[SmartMemory] Catch-up epistemic extraction error (final):', err);
@@ -2750,25 +2785,30 @@ export function bindSettingsUI(ctrl) {
           // scene break does not summarise messages this run already covered.
           // If the remaining messages were archived above, the next scene
           // starts after them; otherwise they are still the open scene.
-          // Skipped when cancelled (a chat switch cancels the run).
-          if (!ctrl.catchUpCancelled && allMessages.length > 0) {
+          // Skipped when the run was stopped.
+          if (!stopped() && allMessages.length > 0) {
             const liveChat = getContext().chat;
             const firstOpen = tailArchived ? -1 : liveChat.indexOf(sceneBuffer[0]);
             const afterLast = liveChat.indexOf(allMessages[allMessages.length - 1]) + 1;
             setSceneStart(firstOpen >= 0 ? firstOpen : afterLast || liveChat.length);
           }
 
-          await saveSceneHistory(sceneHistory).catch((err) => {
-            console.error('[SmartMemory] Catch-up scene history save failed:', err);
-          });
-          updateTokenDisplay();
+          // Scenes summarised before a Cancel are kept. After a chat change
+          // this would write the old chat's scenes into the chat now open.
+          if (!chatLeft()) {
+            await saveSceneHistory(sceneHistory).catch((err) => {
+              console.error('[SmartMemory] Catch-up scene history save failed:', err);
+            });
+            updateTokenDisplay();
+          }
         }
 
         // Final consolidation pass for any entries that didn't accumulate enough
         // to hit the per-chunk threshold (e.g. a type that only got 1-2 new entries
         // across the whole chat). Forces consolidation regardless of threshold.
-        if (settings.longterm_enabled && settings.consolidation_enabled) {
+        if (!stopped() && settings.longterm_enabled && settings.consolidation_enabled) {
           for (const name of catchUpCharacterNames) {
+            if (stopped()) break;
             setStatusMessage(`Consolidating long-term memories for ${name}...`);
             await consolidateMemories(name, true).catch((err) => {
               console.error('[SmartMemory] Catch-up final consolidation failed:', err);
@@ -2776,9 +2816,9 @@ export function bindSettingsUI(ctrl) {
           }
           updateTokenDisplay();
         }
-        if (settings.session_enabled) {
+        if (!stopped() && settings.session_enabled) {
           setStatusMessage('Consolidating session memories...');
-          await consolidateSessionMemories(true).catch((err) => {
+          await consolidateSessionMemories(true, stopped).catch((err) => {
             console.error('[SmartMemory] Catch-up final session consolidation failed:', err);
           });
           updateTokenDisplay();
@@ -2786,11 +2826,11 @@ export function bindSettingsUI(ctrl) {
 
         // Short-term compaction runs once at the end - it uses the real token
         // count to decide what to include, so chunking doesn't apply.
-        if (settings.compaction_enabled) {
+        if (!stopped() && settings.compaction_enabled) {
           setStatusMessage('Extracting short-term memories...');
           await runCompaction({ includeLastMessage: true })
             .then((summary) => {
-              if (summary) {
+              if (summary && !chatLeft()) {
                 injectSummary(summary);
                 updateShortTermUI(summary);
               }
@@ -2804,26 +2844,31 @@ export function bindSettingsUI(ctrl) {
 
       // Generate character & world profiles once at the end of a completed run.
       // Skipped on cancel - partial data may produce low-quality profiles.
-      if (!ctrl.catchUpCancelled && settings.profiles_enabled) {
+      if (!stopped() && settings.profiles_enabled) {
         for (const name of catchUpCharacterNames) {
+          if (stopped()) break;
           setStatusMessage(`Generating character & world profiles for ${name}...`);
-          const profiles = await generateProfiles(name).catch((err) => {
+          const profiles = await generateProfiles(name, stopped).catch((err) => {
             console.error('[SmartMemory] Catch-up profile generation failed:', err);
             return null;
           });
           // Update UI with the selected character's profiles - other characters'
           // profiles are stored but only the active character is displayed.
-          if (profiles && name === characterName) {
+          if (profiles && name === characterName && !chatLeft()) {
             injectProfiles(name);
             updateProfilesUI(profiles);
           }
         }
         // If the selected character wasn't in the group (edge case), inject
         // whatever profiles exist for them anyway.
-        if (!catchUpCharacterNames.includes(characterName)) {
+        if (!catchUpCharacterNames.includes(characterName) && !chatLeft()) {
           injectProfiles(characterName);
         }
       }
+
+      // The chat this run belonged to is no longer open. Its injection slots
+      // and panels have been rebuilt for the chat that is, so leave them alone.
+      if (chatLeft()) return;
 
       // Re-inject and refresh UI for everything processed so far, whether the
       // run completed or was cancelled partway through.
@@ -2851,7 +2896,7 @@ export function bindSettingsUI(ctrl) {
       updateTokenDisplay();
       saveSettingsDebounced();
 
-      if (ctrl.catchUpCancelled) {
+      if (stopped()) {
         setStatusMessage('Catch-up cancelled.');
         toastr.warning('Catch-up cancelled. Partial results have been saved.', 'Smart Memory', {
           timeOut: 5000,
@@ -2865,19 +2910,29 @@ export function bindSettingsUI(ctrl) {
         });
       }
     } catch (err) {
-      showError('Catch-up', err);
-      setStatusMessage('Catch-up failed.');
+      if (!chatLeft()) {
+        showError('Catch-up', err);
+        setStatusMessage('Catch-up failed.');
+      }
     } finally {
+      if (activeCatchUp === run) activeCatchUp = null;
       $('#sm_cancel_catch_up').hide();
       $('#sm_catch_up').show();
-      ctrl.extractionRunning = false;
-      ctrl.compactionRunning = false;
-      ctrl.catchUpCancelled = false;
+      // The shared flags belong to the chat that is open. After a chat change
+      // they were already reset for the new chat, where a background pass may
+      // be holding them now.
+      if (!chatLeft()) {
+        ctrl.extractionRunning = false;
+        ctrl.compactionRunning = false;
+      }
     }
   });
 
   $('#sm_cancel_catch_up').on('click', function () {
-    ctrl.catchUpCancelled = true;
+    if (activeCatchUp) activeCatchUp.cancelled = true;
+    // Stop the model call in flight instead of waiting it out. On a local
+    // model that can be minutes.
+    abortCurrentMemoryGeneration();
     $(this).prop('disabled', true);
     setStatusMessage('Cancelling...');
   });
