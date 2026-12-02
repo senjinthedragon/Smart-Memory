@@ -52,6 +52,7 @@ import {
   PROMPT_KEY_STATE_LEDGER,
   SCENE_FALLBACK_MESSAGES,
   generateMemoryId,
+  EXTRACTION_MAX_CHARS,
 } from './constants.js';
 import {
   memory_sources,
@@ -2548,6 +2549,9 @@ export function bindSettingsUI(ctrl) {
       // model, so each chunk naturally builds on what the previous one found.
       // Budget = 35% of the configured context size, leaving the remainder for
       // prompt overhead (instructions, existing memories) and the model response.
+      // A chunk also never exceeds EXTRACTION_MAX_CHARS: the extractors fit
+      // their excerpt to that size and keep the most recent messages, so a
+      // larger chunk would have its first messages cut off unread.
       const catchUpTokenBudget = Math.max(500, Math.floor(getMaxContextSize(0) * 0.35));
       let i = 0;
       while (i < total) {
@@ -2563,12 +2567,22 @@ export function bindSettingsUI(ctrl) {
         // a single very long message does not stall the loop forever.
         const chunk = [];
         let chunkTokens = 0;
+        let chunkChars = 0;
         for (let j = i; j < total && chunk.length < CATCH_UP_CHUNK_SIZE; j++) {
           const msg = allMessages[j];
-          const msgTokens = estimateTokens(`${msg.name}: ${msg.mes}`);
-          if (chunk.length > 0 && chunkTokens + msgTokens > catchUpTokenBudget) break;
+          const line = `${msg.name}: ${msg.mes}`;
+          const msgTokens = estimateTokens(line);
+          // +2 for the blank line the excerpt puts between messages.
+          const msgChars = line.length + 2;
+          if (
+            chunk.length > 0 &&
+            (chunkTokens + msgTokens > catchUpTokenBudget ||
+              chunkChars + msgChars > EXTRACTION_MAX_CHARS)
+          )
+            break;
           chunk.push(msg);
           chunkTokens += msgTokens;
+          chunkChars += msgChars;
         }
         const processed = Math.min(i + chunk.length, total);
         const pct = Math.round((processed / total) * 100);
@@ -2688,8 +2702,12 @@ export function bindSettingsUI(ctrl) {
           const max = settings.scene_max_history ?? 5;
           const minMessages = settings.scene_min_messages ?? 3;
           let sceneBuffer = [];
-          let sceneCount = 0;
           let prevAiMsg = '';
+          // Every scene found in the chat, oldest first, as message arrays.
+          // Summaries are written afterwards and only for the scenes that can
+          // end up in the history: it holds the newest `max`, so summarising
+          // the others would spend a model call each on text that is dropped.
+          const foundScenes = [];
 
           /**
            * Deduplicates a candidate summary against the last three stored scenes,
@@ -2719,7 +2737,7 @@ export function bindSettingsUI(ctrl) {
 
             // A message that opens a new scene ends the one before it, so the
             // check runs before the message joins the buffer: the scene that
-            // gets summarised is everything collected so far.
+            // ends is everything collected so far.
             // AI detection only runs on AI messages - user messages are skipped,
             // matching the behaviour of the normal CHARACTER_MESSAGE_RENDERED path.
             const isBreak =
@@ -2734,24 +2752,11 @@ export function bindSettingsUI(ctrl) {
               // A reply that opens a new scene takes the user message it
               // answers along, the same way the live path treats an exchange.
               const carried = isAiMsg && sceneBuffer.at(-1)?.is_user ? [sceneBuffer.pop()] : [];
-              sceneCount++;
-              setStatusMessage(`Summarizing scene ${sceneCount}...`);
-              const sceneSummary = await summarizeScene(sceneBuffer).catch((err) => {
-                console.error('[SmartMemory] Catch-up scene summary failed:', err);
-                return null;
-              });
-              if (sceneSummary && !(await isDuplicateScene(sceneSummary))) {
-                sceneHistory.push({
-                  summary: sceneSummary,
-                  ts: Date.now(),
-                  source_memory_ids: [],
-                });
-                if (sceneHistory.length > max) sceneHistory.splice(0, sceneHistory.length - max);
-              }
+              foundScenes.push(sceneBuffer);
+              // Knowledge builds up over the whole chat, so this runs for
+              // every scene, not only the ones whose summary is kept.
               if (!stopped() && isEpistemicEnabled() && !isFreshStart()) {
-                setStatusMessage(
-                  `Summarizing scene ${sceneCount}... (extracting epistemic knowledge)`,
-                );
+                setStatusMessage(`Scene ${foundScenes.length}: extracting epistemic knowledge...`);
                 await extractEpistemicKnowledge(sceneBuffer, characterName).catch((err) => {
                   console.error('[SmartMemory] Catch-up epistemic extraction error:', err);
                 });
@@ -2761,24 +2766,35 @@ export function bindSettingsUI(ctrl) {
             sceneBuffer.push(msg);
           }
 
-          // Summarize any remaining messages after the last break as the current scene.
+          // The messages after the last break are the scene in progress. They
+          // are archived as a scene too when there are enough of them.
+          const tailIsScene = !stopped() && sceneBuffer.length >= minMessages;
+          if (tailIsScene) {
+            foundScenes.push(sceneBuffer);
+            if (isEpistemicEnabled() && !isFreshStart()) {
+              setStatusMessage('Extracting epistemic knowledge from final scene...');
+              await extractEpistemicKnowledge(sceneBuffer, characterName).catch((err) => {
+                console.error('[SmartMemory] Catch-up epistemic extraction error (final):', err);
+              });
+            }
+          }
+
+          // Summarise the newest scenes only.
           let tailArchived = false;
-          if (!stopped() && sceneBuffer.length >= minMessages) {
-            const sceneSummary = await summarizeScene(sceneBuffer).catch((err) => {
-              console.error('[SmartMemory] Catch-up final scene summary failed:', err);
+          const toSummarise = foundScenes.slice(-max);
+          for (let n = 0; n < toSummarise.length; n++) {
+            if (stopped()) break;
+            const scene = toSummarise[n];
+            setStatusMessage(`Summarizing scene ${n + 1} of ${toSummarise.length}...`);
+            const sceneSummary = await summarizeScene(scene).catch((err) => {
+              console.error('[SmartMemory] Catch-up scene summary failed:', err);
               return null;
             });
             if (sceneSummary && !(await isDuplicateScene(sceneSummary))) {
               sceneHistory.push({ summary: sceneSummary, ts: Date.now(), source_memory_ids: [] });
               if (sceneHistory.length > max) sceneHistory.splice(0, sceneHistory.length - max);
             }
-            if (!stopped() && isEpistemicEnabled() && !isFreshStart()) {
-              setStatusMessage('Extracting epistemic knowledge from final scene...');
-              await extractEpistemicKnowledge(sceneBuffer, characterName).catch((err) => {
-                console.error('[SmartMemory] Catch-up epistemic extraction error (final):', err);
-              });
-            }
-            tailArchived = Boolean(sceneSummary);
+            if (tailIsScene && scene === sceneBuffer) tailArchived = Boolean(sceneSummary);
           }
 
           // Record where the scene in progress begins now, so the next live

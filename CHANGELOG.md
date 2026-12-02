@@ -102,7 +102,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instructions are. The chat text in every extraction prompt (session,
   long-term, relationships, arcs, state ledger) is now limited to about
   6000 tokens, keeping the most recent messages, and the automatic arc pass
-  reads the last 30 messages instead of 100. Thanks to Logarithm5314 for
+  reads the last 30 messages instead of 100. Memorize Chat sizes its chunks
+  to the same limit so no message is skipped. Thanks to Logarithm5314 for
   the report. (#13)
 - **Relationship History no longer calls the model when it is switched
   off.** The checkbox only stopped the injection. The extraction call still
@@ -127,6 +128,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   many minutes. The model call in flight is now aborted and the remaining
   steps are skipped. The interrupted chunk is not counted as processed, so
   nothing is missed when you run it again or play on.
+- **Memorize Chat only summarises the scenes it keeps.** It used to write
+  a summary for every scene in the chat, one model call each, and then
+  keep the newest few (five by default). On a long chat that was dozens of
+  discarded summaries. Scene breaks are now found first and only the
+  newest scenes are summarised. Perspectives & Secrets still reads every
+  scene.
 - **Trigger keywords are requested for several memories in one call.**
   With model-suggested triggers on (Profile B, or the option under
   Long-term memory), every new memory used to cost its own model call. A
