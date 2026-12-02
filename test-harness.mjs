@@ -33,13 +33,16 @@
  * Usage:
  *   node test-harness.mjs             Run all tests using golden files
  *   node test-harness.mjs --live      Call real Ollama and update golden files
+ *   node test-harness.mjs --live --no-save   Call real Ollama, leave golden files alone
  *   node test-harness.mjs --parsers   Run parser unit tests only
  *   node test-harness.mjs --quiet     Suppress per-assertion output
  *
  * Configuration (environment variables):
  *   OLLAMA_URL    Ollama base URL (default: http://localhost:11434)
  *   OLLAMA_MODEL  Model name (default: huihui_ai/qwen3-vl-abliterated:8b-instruct)
- *   RESPONSE_LEN  Max tokens per extraction call (default: 600)
+ *   RESPONSE_LEN  Max tokens per extraction call (default: 600). A thinking model
+ *                 spends this on reasoning first - give it 8192 or more, or set
+ *                 OLLAMA_THINK=false, or every extraction comes back empty.
  *   OLLAMA_THINK  Set to "false" to disable thinking on models that support it (e.g. gemma4)
  */
 
@@ -61,6 +64,8 @@ const OLLAMA_THINK =
   process.env.OLLAMA_THINK === 'false' ? false : process.env.OLLAMA_THINK === 'true' ? true : undefined;
 
 const LIVE = process.argv.includes('--live');
+// Compare models or settings without replacing the recorded golden responses.
+const NO_SAVE = process.argv.includes('--no-save');
 const PARSERS_ONLY = process.argv.includes('--parsers');
 const QUIET = process.argv.includes('--quiet');
 
@@ -200,10 +205,11 @@ async function callOllama(prompt) {
       model: OLLAMA_MODEL,
       messages: [{ role: 'user', content: prompt }],
       stream: false,
+      // think is a top-level field of /api/chat. Inside options it is ignored.
+      ...(OLLAMA_THINK !== undefined ? { think: OLLAMA_THINK } : {}),
       options: {
         num_predict: RESPONSE_LEN,
         stop: ['<|eot_id|>', '<|im_end|>'],
-        ...(OLLAMA_THINK !== undefined ? { think: OLLAMA_THINK } : {}),
       },
     }),
   });
@@ -234,7 +240,8 @@ function saveGolden(fixtureName, tier, text) {
 /**
  * Returns the raw model response for a given fixture + tier, either from the
  * golden file (default) or by calling Ollama live (--live flag).
- * In live mode the response is also saved as the new golden file.
+ * In live mode the response is also saved as the new golden file, unless
+ * --no-save is given.
  * @param {string} fixtureName
  * @param {string} tier - 'longterm' | 'session' | 'arcs'
  * @param {string} prompt
@@ -254,7 +261,7 @@ async function getResponse(fixtureName, tier, prompt) {
 
   console.log(c.dim(`  [live] Calling Ollama for ${fixtureName}-${tier}...`));
   const response = await callOllama(prompt);
-  saveGolden(fixtureName, tier, response);
+  if (!NO_SAVE) saveGolden(fixtureName, tier, response);
   return response;
 }
 
