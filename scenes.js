@@ -24,11 +24,21 @@
  * call (optional, off by default) - then generates a mini-summary of the
  * completed scene and appends it to the per-chat scene history in chatMetadata.
  *
+ * The scene in progress is tracked as a single chat index stored with the
+ * chat (sceneStart): every message from that index onward belongs to it. A
+ * message that opens a new scene ends the previous one, so the scene that gets
+ * summarised is everything from sceneStart up to that message.
+ *
+ * getSceneStart              - chat index where the scene in progress began
+ * setSceneStart              - records where the scene in progress begins (caller saves)
+ * ensureSceneStart           - pins the start for chats that have none and clamps a stale one
+ * getOpenSceneMessages       - the messages of the scene in progress
+ * findLatestExchangeStart    - chat index where the latest user message and its replies begin (re-exported from parsers.js)
  * detectSceneBreakHeuristic  - pattern-based scene break check (cheap, no model call); includes dawn/sleep/wake patterns
  * detectSceneBreakAI         - AI yes/no check for scene breaks; used when scene_ai_detect is enabled
  * loadSceneHistory           - returns the stored scene history array
  * saveSceneHistory           - persists the scene history array to chatMetadata
- * clearSceneHistory          - empties scene history for the current chat
+ * clearSceneHistory          - empties scene history for the current chat and resets the scene start
  * summarizeScene             - generates a 2-3 sentence mini-summary of a scene
  * sceneSimilarity            - returns {score, semantic} between two scene summary strings
  * processSceneBreak          - orchestrates detection + summarization + dedup + storage
@@ -44,9 +54,16 @@ import {
 } from '../../../../script.js';
 import { generateMemoryExtract } from './generate.js';
 import { getContext, extension_settings } from '../../../extensions.js';
-import { estimateTokens, MODULE_NAME, META_KEY, PROMPT_KEY_SCENES } from './constants.js';
+import {
+  estimateTokens,
+  MODULE_NAME,
+  META_KEY,
+  PROMPT_KEY_SCENES,
+  SCENE_SUMMARY_MAX_CHARS,
+  SCENE_FALLBACK_MESSAGES,
+} from './constants.js';
 import { buildSceneDetectPrompt, SCENE_SUMMARY_PROMPT } from './prompts.js';
-import { detectSceneBreakHeuristic } from './parsers.js';
+import { detectSceneBreakHeuristic, findLatestExchangeStart, fitExcerpt } from './parsers.js';
 import { smLog } from './logging.js';
 import { getEmbeddingBatch, cosineSimilarity } from './embeddings.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
@@ -54,7 +71,7 @@ import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
 import { reportTierTrimStats } from './trim-stats.js';
 
 // Re-export so index.js can import directly from scenes.js as before.
-export { detectSceneBreakHeuristic };
+export { detectSceneBreakHeuristic, findLatestExchangeStart };
 
 // ---- Deduplication ------------------------------------------------------
 
@@ -138,12 +155,16 @@ export async function saveSceneHistory(scenes) {
 }
 
 /**
- * Empties scene history for the current chat.
+ * Empties scene history for the current chat and forgets where the scene in
+ * progress began, so the next break starts again from the recent-message
+ * fallback (see getSceneStart).
  */
 export async function clearSceneHistory() {
   const context = getContext();
   if (context.chatMetadata?.[META_KEY]) {
     context.chatMetadata[META_KEY].sceneHistory = [];
+    delete context.chatMetadata[META_KEY].sceneStart;
+    ensureSceneStart();
     await context.saveMetadata();
   }
 }
@@ -168,6 +189,63 @@ export function getSceneParticipants(messages) {
   return [...names];
 }
 
+// ---- Scene in progress ---------------------------------------------------
+
+/**
+ * Returns the chat index where the scene in progress began. Every message
+ * from this index to the end of the chat belongs to that scene.
+ *
+ * A chat with no stored start (last used before the start was tracked) falls
+ * back to a short window at the end of the chat, so the first scene break
+ * after an update summarises recent messages instead of the whole chat.
+ *
+ * @returns {number} Index into the chat array, between 0 and the chat length.
+ */
+export function getSceneStart() {
+  const context = getContext();
+  const chatLength = context.chat?.length ?? 0;
+  const stored = context.chatMetadata?.[META_KEY]?.sceneStart;
+  if (!Number.isInteger(stored) || stored < 0) {
+    return Math.max(0, chatLength - SCENE_FALLBACK_MESSAGES);
+  }
+  return Math.min(stored, chatLength);
+}
+
+/**
+ * Records where the scene in progress begins. Only updates chatMetadata in
+ * memory - the caller saves, usually together with the scene history.
+ * @param {number} index - Chat index of the first message of the scene.
+ */
+export function setSceneStart(index) {
+  const context = getContext();
+  if (!context.chatMetadata) context.chatMetadata = {};
+  if (!context.chatMetadata[META_KEY]) context.chatMetadata[META_KEY] = {};
+  context.chatMetadata[META_KEY].sceneStart = Math.max(0, Math.floor(index));
+}
+
+/**
+ * Makes the stored scene start usable for the chat as it is now: pins the
+ * fallback for a chat that has none, and pulls a start that points past the
+ * end of the chat (messages were deleted, or the chat is a shorter branch)
+ * back to the end. Called on chat load, after a message is deleted, and
+ * before each scene break check.
+ *
+ * Does nothing for a chat that holds no Smart Memory data yet, so opening a
+ * chat never writes to it. Such a chat is pinned once its first data exists.
+ */
+export function ensureSceneStart() {
+  if (!getContext().chatMetadata?.[META_KEY]) return;
+  setSceneStart(getSceneStart());
+}
+
+/**
+ * Returns the messages of the scene in progress.
+ * @returns {Array} Message objects from the scene start to the end of the chat.
+ */
+export function getOpenSceneMessages() {
+  return (getContext().chat ?? []).slice(getSceneStart());
+}
+
 // ---- Scene summary ------------------------------------------------------
 
 /**
@@ -179,15 +257,18 @@ export function getSceneParticipants(messages) {
 export async function summarizeScene(sceneMessages) {
   const settings = extension_settings[MODULE_NAME];
   try {
-    const sceneText = sceneMessages
-      .filter((m) => m.mes && !m.is_system)
-      .map((m) => `${m.name}: ${m.mes}`)
-      .join('\n\n');
+    // A long scene keeps its opening and its ending so the summary covers how
+    // it began and how it concluded while the prompt stays affordable on
+    // local hardware.
+    const sceneText = fitExcerpt(
+      sceneMessages.filter((m) => m.mes && !m.is_system).map((m) => `${m.name}: ${m.mes}`),
+      SCENE_SUMMARY_MAX_CHARS,
+    );
 
     if (!sceneText.trim()) return null;
 
-    // Truncate to 2000 chars to keep the prompt cost reasonable on local hardware.
-    const prompt = SCENE_SUMMARY_PROMPT.replace('{{scene_text}}', sceneText.slice(0, 2000));
+    // A function replacement keeps "$" sequences in the chat text literal.
+    const prompt = SCENE_SUMMARY_PROMPT.replace('{{scene_text}}', () => sceneText);
 
     const response = await generateMemoryExtract(prompt, {
       responseLength: settings.scene_summary_length ?? 200,
@@ -209,31 +290,36 @@ export async function summarizeScene(sceneMessages) {
  * Uses AI detection if scene_ai_detect is enabled, otherwise heuristics.
  * Respects scene_max_history - oldest scenes are dropped when the limit is exceeded.
  *
- * @param {string} lastMessageText - Text of the last AI message.
- * @param {Array} recentMessages - Messages accumulated since the last scene break.
+ * When a break is accepted the scene in progress is moved to nextSceneStart,
+ * so the following break summarises only what happened after this one.
+ *
+ * @param {string} lastMessageText - Text of the latest exchange (user message and reply).
+ * @param {Array} sceneMessages - Messages of the scene that ends if this is a break: everything from the scene start up to, but not including, the latest exchange.
  * @param {string} [previousAiMessage] - The preceding AI message for context (AI detection only).
  * @param {Function|null} [abortCheck] - Optional zero-arg function; if it returns true the write is skipped (chat switched).
+ * @param {number|null} [nextSceneStart] - Chat index of the first message of the new scene. Stored when a break is accepted; null leaves the scene start alone.
  * @returns {Promise<boolean>} True if a scene break was detected and processed.
  */
 export async function processSceneBreak(
   lastMessageText,
-  recentMessages,
+  sceneMessages,
   previousAiMessage,
   abortCheck = null,
+  nextSceneStart = null,
 ) {
   const settings = extension_settings[MODULE_NAME];
   if (!settings.scene_enabled) return false;
 
-  // Require a minimum number of messages in the buffer before accepting a
-  // scene break. Without this, the heuristic can fire multiple times in quick
+  // Require a minimum number of messages in the scene before accepting a
+  // break. Without this, the heuristic can fire multiple times in quick
   // succession at the start of a new scene (e.g. several messages all
-  // describing a morning wake-up), producing duplicate summaries of the same
-  // opening beats before the scene has had a chance to develop.
+  // describing a morning wake-up), producing summaries of a scene that has
+  // not had a chance to develop.
   const minMessages = settings.scene_min_messages ?? 5;
-  const nonSystemMessages = recentMessages.filter((m) => !m.is_system);
+  const nonSystemMessages = sceneMessages.filter((m) => m.mes && !m.is_system);
   if (nonSystemMessages.length < minMessages) {
     smLog(
-      `[SmartMemory] Scene break suppressed - only ${nonSystemMessages.length}/${minMessages} messages in buffer.`,
+      `[SmartMemory] Scene break suppressed - only ${nonSystemMessages.length}/${minMessages} messages in the scene.`,
     );
     return false;
   }
@@ -246,36 +332,42 @@ export async function processSceneBreak(
 
   smLog('[SmartMemory] Scene break detected.');
 
-  const summary = await summarizeScene(recentMessages);
+  const summary = await summarizeScene(sceneMessages);
   if (!summary) return false;
 
   const history = loadSceneHistory();
 
-  // Skip if the new summary is too similar to any of the last three stored scenes.
-  // Checking a small window guards against scene descriptions that repeat after
-  // a few exchanges without triggering a break (e.g. slow-paced ERP scenes).
-  // Uses semantic embeddings when available, falling back to Jaccard.
-  // Cosine threshold 0.82 catches rephrased versions of the same scene that
-  // Jaccard misses due to varied wording.
-  const recentScenes = history.slice(-3);
-  for (const candidate of recentScenes) {
+  // Do not store the summary if it is too similar to any of the last three
+  // stored scenes. Checking a small window guards against scene descriptions
+  // that repeat after a few exchanges (e.g. slow-paced scenes that the
+  // detector splits in two). Uses semantic embeddings when available, falling
+  // back to Jaccard. Cosine threshold 0.82 catches rephrased versions of the
+  // same scene that Jaccard misses due to varied wording.
+  // The break itself still stands: the scene start moves on either way, so
+  // the same messages are not summarised again at the next break.
+  let duplicate = false;
+  for (const candidate of history.slice(-3)) {
     const { score, semantic } = await sceneSimilarity(summary, candidate.summary);
     const threshold = semantic ? 0.82 : 0.55;
     if (score >= threshold) {
       smLog(
-        `[SmartMemory] Scene summary too similar to a recent scene (${semantic ? 'semantic' : 'jaccard'} ${score.toFixed(3)}) - skipping duplicate.`,
+        `[SmartMemory] Scene summary too similar to a recent scene (${semantic ? 'semantic' : 'jaccard'} ${score.toFixed(3)}) - not stored.`,
       );
-      return false;
+      duplicate = true;
+      break;
     }
   }
 
-  const max = settings.scene_max_history ?? 5;
+  if (!duplicate) {
+    const max = settings.scene_max_history ?? 5;
 
-  // source_memory_ids is populated after extraction via linkMemoriesToLastScene.
-  history.push({ summary, ts: Date.now(), source_memory_ids: [] });
-  if (history.length > max) history.splice(0, history.length - max);
+    // source_memory_ids is populated after extraction via linkMemoriesToLastScene.
+    history.push({ summary, ts: Date.now(), source_memory_ids: [] });
+    if (history.length > max) history.splice(0, history.length - max);
+  }
 
   if (abortCheck?.()) return false;
+  if (Number.isInteger(nextSceneStart)) setSceneStart(nextSceneStart);
   await saveSceneHistory(history);
   return true;
 }

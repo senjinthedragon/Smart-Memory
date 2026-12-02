@@ -87,7 +87,14 @@ import {
   injectSessionMemories,
   loadSessionMemories,
 } from './session.js';
-import { processSceneBreak, injectSceneHistory, linkMemoriesToLastScene } from './scenes.js';
+import {
+  processSceneBreak,
+  injectSceneHistory,
+  linkMemoriesToLastScene,
+  getSceneStart,
+  ensureSceneStart,
+  findLatestExchangeStart,
+} from './scenes.js';
 import {
   extractArcs,
   injectArcs,
@@ -342,14 +349,6 @@ function getStableExtractionWindowWithFallback(chat, windowSize) {
   return chat.slice(start);
 }
 
-// Accumulates messages since the last detected scene break. Reset to []
-// when a break is detected so the next scene starts from a clean buffer.
-let sceneMessageBuffer = [];
-// Index of the last chat message already pushed into sceneMessageBuffer.
-// Prevents duplicate pushes when CHARACTER_MESSAGE_RENDERED fires more than
-// once for the same message (e.g. during swipes or re-renders).
-let sceneBufferLastIndex = -1;
-
 // ---- Helpers ------------------------------------------------------------
 
 /** Returns the settings object for this extension. */
@@ -476,21 +475,12 @@ async function onCharacterMessageRendered(messageId, type) {
   }
 
   // In group chats, all round-level work (extraction, compaction, scene detection,
-  // continuity) runs in onGroupWrapperFinished. Here we just track participation
-  // and feed new messages into the scene buffer so WRAPPER_FINISHED has the full
-  // round's context. Injection is handled by onGroupMemberDrafted before each
-  // character generates, so there is nothing further to do here.
+  // continuity) runs in onGroupWrapperFinished. Here we just track participation.
+  // Injection is handled by onGroupMemberDrafted before each character
+  // generates, so there is nothing further to do here.
   if (context.groupId) {
     const name = getCurrentCharacterName();
     if (name) respondedThisRound.add(name);
-
-    // Accumulate messages so scene break detection in WRAPPER_FINISHED sees
-    // everything that happened this round.
-    const newGroupMessages = context.chat.slice(sceneBufferLastIndex + 1);
-    if (newGroupMessages.length > 0) {
-      sceneMessageBuffer.push(...newGroupMessages);
-      sceneBufferLastIndex = context.chat.length - 1;
-    }
 
     updateLastActive().catch(console.error);
     return;
@@ -523,14 +513,10 @@ async function onCharacterMessageRendered(messageId, type) {
   const aiMessages = context.chat.filter((m) => !m.is_user && !m.is_system && m.mes);
   const prevAiMsgText = aiMessages.length >= 2 ? aiMessages[aiMessages.length - 2].mes : '';
 
-  // Push only messages not yet in the buffer. Using the chat index as a
-  // cursor prevents duplicate pushes when the event fires more than once
-  // for the same message (swipes, re-renders).
-  const newMessages = context.chat.slice(sceneBufferLastIndex + 1);
-  if (newMessages.length > 0) {
-    sceneMessageBuffer.push(...newMessages);
-    sceneBufferLastIndex = context.chat.length - 1;
-  }
+  // Where the exchange that was just completed begins. If it turns out to open
+  // a new scene, everything before this index is the scene that ended.
+  // Captured now so messages arriving during the awaits below cannot move it.
+  const exchangeStart = findLatestExchangeStart(context.chat);
 
   // Defer the async pipeline so this handler returns immediately. ST awaits all
   // CHARACTER_MESSAGE_RENDERED listeners before continuing to saveChatConditional;
@@ -597,22 +583,25 @@ async function onCharacterMessageRendered(messageId, type) {
       const sceneCheckText = [lastUserMsgText, lastMsgText].filter(Boolean).join('\n');
       if (settings.scene_enabled && sceneCheckText && !isFreshStart() && !extractionRunning) {
         try {
+          // The scene that ends if this exchange opens a new one: everything
+          // from the stored scene start up to the exchange.
+          ensureSceneStart();
+          const endedScene = context.chat.slice(getSceneStart(), exchangeStart);
           const wasBreak = await processSceneBreak(
             sceneCheckText,
-            sceneMessageBuffer,
+            endedScene,
             prevAiMsgText,
             chatChanged,
+            exchangeStart,
           );
           if (wasBreak) {
             injectSceneHistory();
             updateScenesUI();
             updateTokenDisplay();
             if (isEpistemicEnabled()) {
-              await extractEpistemicKnowledge(sceneMessageBuffer, characterName);
+              await extractEpistemicKnowledge(endedScene, characterName);
               injectEpistemicKnowledge(characterName, characterName, true, true);
             }
-            sceneMessageBuffer = [];
-            sceneBufferLastIndex = -1;
             setStatusMessage('Scene break detected.');
           }
         } catch (err) {
@@ -1088,8 +1077,6 @@ async function onChatChangedImpl() {
   catchUpCancelled = true;
   stopActivityLoader(activeRecapHandle);
   activeRecapHandle = null;
-  sceneMessageBuffer = [];
-  sceneBufferLastIndex = -1;
   respondedThisRound = new Set();
   selectedGroupCharacter = null;
   setContinuityBadge(null);
@@ -1112,6 +1099,10 @@ async function onChatChangedImpl() {
 
   const settings = getSettings();
   if (!settings.enabled) return;
+
+  // Pin where the scene in progress begins for chats that have no stored
+  // start yet, and clamp one that points past the end of a shortened chat.
+  ensureSceneStart();
 
   // Group chats: clear stale slots first (they may hold content from the
   // previous session's last responder), then inject fresh. onGroupMemberDrafted
@@ -1463,6 +1454,11 @@ async function onGroupWrapperFinished({ type } = {}) {
   const aiMessages = context.chat.filter((m) => !m.is_user && !m.is_system && m.mes);
   const prevAiMsgText = aiMessages.length >= 2 ? aiMessages[aiMessages.length - 2].mes : '';
 
+  // Where the round that was just completed begins: the user message and the
+  // replies of every member who responded. If the round opens a new scene,
+  // everything before this index is the scene that ended.
+  const exchangeStart = findLatestExchangeStart(context.chat, Math.max(1, roundResponders.size));
+
   // Defer the async pipeline - same reason as the solo handler.
   setTimeout(() => {
     (async () => {
@@ -1511,11 +1507,16 @@ async function onGroupWrapperFinished({ type } = {}) {
       const sceneCheckText = [lastUserMsgText, lastMsgText].filter(Boolean).join('\n');
       if (settings.scene_enabled && sceneCheckText && !isFreshStart() && !extractionRunning) {
         try {
+          // The scene that ends if this round opens a new one: everything
+          // from the stored scene start up to the round.
+          ensureSceneStart();
+          const endedScene = context.chat.slice(getSceneStart(), exchangeStart);
           const wasBreak = await processSceneBreak(
             sceneCheckText,
-            sceneMessageBuffer,
+            endedScene,
             prevAiMsgText,
             chatChanged,
+            exchangeStart,
           );
           if (wasBreak) {
             injectSceneHistory();
@@ -1526,12 +1527,10 @@ async function onGroupWrapperFinished({ type } = {}) {
               // Store under the selected character; fall back to first responder this round.
               const epistemicChar = selectedGroupCharacter || [...roundResponders][0] || null;
               if (epistemicChar) {
-                await extractEpistemicKnowledge(sceneMessageBuffer, epistemicChar);
+                await extractEpistemicKnowledge(endedScene, epistemicChar);
                 injectEpistemicKnowledge(epistemicChar, epistemicChar, true, true);
               }
             }
-            sceneMessageBuffer = [];
-            sceneBufferLastIndex = -1;
             setStatusMessage('Scene break detected.');
           }
         } catch (err) {
@@ -1963,18 +1962,6 @@ jQuery(async function () {
     set catchUpCancelled(v) {
       catchUpCancelled = v;
     },
-    get sceneMessageBuffer() {
-      return sceneMessageBuffer;
-    },
-    set sceneMessageBuffer(v) {
-      sceneMessageBuffer = v;
-    },
-    get sceneBufferLastIndex() {
-      return sceneBufferLastIndex;
-    },
-    set sceneBufferLastIndex(v) {
-      sceneBufferLastIndex = v;
-    },
     get selectedGroupCharacter() {
       return selectedGroupCharacter;
     },
@@ -2078,14 +2065,11 @@ jQuery(async function () {
     abortCurrentMemoryGeneration();
   });
 
-  // When a message is deleted, trim the scene buffer to only messages that
-  // still exist in the chat. Without this, a deleted message would remain in
-  // the buffer and be included in the next scene summary.
+  // When messages are deleted the stored scene start can point past the end
+  // of the chat. Pull it back so the scene in progress does not skip the
+  // messages written after the deletion.
   eventSource.on(event_types.MESSAGE_DELETED, () => {
-    const context = getContext();
-    const chatSet = new Set(context.chat);
-    sceneMessageBuffer = sceneMessageBuffer.filter((m) => chatSet.has(m));
-    sceneBufferLastIndex = Math.min(sceneBufferLastIndex, context.chat.length - 1);
+    if (getSettings().enabled) ensureSceneStart();
   });
 
   onChatChanged();

@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Scene history now describes the scene that just ended, not the start of
+  the chat.** After the first scene break, and after every chat load, the
+  list of messages belonging to the current scene was refilled with the whole
+  chat, and the summary was written from its first 2000 characters. Every
+  later "scene" was therefore a summary of the chat's opening, was rejected
+  as a duplicate of the first one, and long chats ended up with a single
+  stored scene. The start of the current scene is now stored with the chat
+  as a position and survives reloads. Chats that already hold a wrong scene
+  keep it until it is pushed out by new ones or deleted in the Scene History
+  panel; Memorize Chat rebuilds the list.
+- **Perspectives & Secrets no longer reads the whole chat at every scene
+  break.** It received the same oversized message list, so on a long chat
+  each scene break sent the entire story to the memory model in one prompt.
+  It now gets only the scene that ended, capped at about 4000 tokens.
+
+### Changed
+
+- **Scene summaries read more of the scene.** A long scene is no longer cut
+  to its first 2000 characters. Up to about 2000 tokens are used, and when a
+  scene is longer than that its opening and its ending are kept and the
+  middle is skipped, so the summary covers how the scene began and how it
+  concluded.
+- **The message that opens a new scene now belongs to the new scene.** The
+  summary of the scene that ended used to include the reply that started the
+  next one. A scene also needs its minimum number of messages of its own
+  before a break is accepted, not counting the exchange that triggers the
+  break. Memorize Chat follows the same rule and no longer summarises the
+  still-open scene twice when play continues afterwards.
+
 ## [1.8.3] - 2026-10-01
 
 ### Fixed

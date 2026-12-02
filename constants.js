@@ -110,6 +110,27 @@ export const MEMORY_GENERATION_BUDGET = 8192;
 export const MAX_RETIRED_POOL = 100;
 
 /**
+ * Character budget for the scene text sent to the scene summary prompt.
+ * A scene that is longer keeps its opening and its ending (see fitExcerpt).
+ * About 2000 tokens: enough for a 2-3 sentence summary to cover the scene
+ * without making every scene break an expensive read on local hardware.
+ */
+export const SCENE_SUMMARY_MAX_CHARS = 8000;
+
+/**
+ * Character budget for the scene text sent to the Perspectives & Secrets
+ * extraction prompt. Larger than the summary budget because who learned what
+ * can be established anywhere in a scene, not only at its start and end.
+ */
+export const EPISTEMIC_SCENE_MAX_CHARS = 16000;
+
+/**
+ * How many messages back the scene in progress is assumed to reach when a chat
+ * has no stored scene start (chats last used before the start was tracked).
+ */
+export const SCENE_FALLBACK_MESSAGES = 40;
+
+/**
  * Rough token estimate for a string. Uses the standard ~4 chars-per-token
  * heuristic - accurate enough for budget enforcement without needing an async
  * tokenizer call.

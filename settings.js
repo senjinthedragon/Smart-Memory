@@ -50,6 +50,7 @@ import {
   PROMPT_KEY_RELATIONSHIPS,
   PROMPT_KEY_EPISTEMIC,
   PROMPT_KEY_STATE_LEDGER,
+  SCENE_FALLBACK_MESSAGES,
   generateMemoryId,
 } from './constants.js';
 import { memory_sources, fetchOllamaModels } from './generate.js';
@@ -97,6 +98,8 @@ import {
   clearSceneHistory,
   detectSceneBreakAI,
   detectSceneBreakHeuristic,
+  getOpenSceneMessages,
+  setSceneStart,
 } from './scenes.js';
 import { extractArcs, injectArcs, clearArcs, clearArcSummaries, loadArcSummaries } from './arcs.js';
 import { runModelTest } from './model-test.js';
@@ -685,7 +688,7 @@ function showError(operation, err) {
  *
  * @param {Object} ctrl - Getter/setter proxy for index.js module-level state:
  *   extractionRunning, compactionRunning, consolidationRunning, catchUpCancelled,
- *   sceneMessageBuffer, sceneBufferLastIndex, selectedGroupCharacter.
+ *   selectedGroupCharacter.
  *   Also carries callbacks: clearAllInjections, onChatChanged,
  *   getSelectedCharacterName, getStableExtractionWindowWithFallback.
  */
@@ -2264,20 +2267,23 @@ export function bindSettingsUI(ctrl) {
     setStatusMessage('Summarizing current scene...');
     try {
       const context = getContext();
-      // Use buffered messages since last break if available, else fall back to
-      // the last 40 messages - capped to avoid overflowing the model context.
-      const messages =
-        ctrl.sceneMessageBuffer.length > 0 ? ctrl.sceneMessageBuffer : context.chat.slice(-40);
+      // Summarise the scene in progress. If it has no messages yet (a scene
+      // was just archived), fall back to the last messages of the chat.
+      const chatLength = context.chat.length;
+      const openScene = getOpenSceneMessages();
+      const messages = openScene.some((m) => m.mes && !m.is_system)
+        ? openScene
+        : context.chat.slice(-SCENE_FALLBACK_MESSAGES);
       const summary = await summarizeScene(messages);
       if (summary) {
         const history = loadSceneHistory();
         const max = extension_settings[MODULE_NAME].scene_max_history ?? 5;
         history.push({ summary, ts: Date.now() });
         if (history.length > max) history.splice(0, history.length - max);
+        // The scene was just archived - the next one starts with whatever
+        // comes after the messages that were summarised.
+        setSceneStart(chatLength);
         await saveSceneHistory(history);
-        // Reset the buffer - we just archived what was in it.
-        ctrl.sceneMessageBuffer = [];
-        ctrl.sceneBufferLastIndex = -1;
         injectSceneHistory();
         updateScenesUI();
         updateTokenDisplay();
@@ -2654,7 +2660,6 @@ export function bindSettingsUI(ctrl) {
           for (let msgIdx = 0; msgIdx < allMessages.length; msgIdx++) {
             if (ctrl.catchUpCancelled) break;
             const msg = allMessages[msgIdx];
-            sceneBuffer.push(msg);
 
             const msgText = msg.mes ?? '';
             const isAiMsg = !msg.is_user;
@@ -2663,17 +2668,23 @@ export function bindSettingsUI(ctrl) {
               setStatusMessage(`Detecting scene breaks... (${msgIdx + 1}/${allMessages.length})`);
             }
 
+            // A message that opens a new scene ends the one before it, so the
+            // check runs before the message joins the buffer: the scene that
+            // gets summarised is everything collected so far.
             // AI detection only runs on AI messages - user messages are skipped,
             // matching the behaviour of the normal CHARACTER_MESSAGE_RENDERED path.
-            const isBreak = settings.scene_ai_detect
-              ? isAiMsg &&
-                sceneBuffer.length >= minMessages &&
-                (await detectSceneBreakAI(msgText, prevAiMsg))
-              : detectSceneBreakHeuristic(msgText) && sceneBuffer.length >= minMessages;
+            const isBreak =
+              sceneBuffer.length >= minMessages &&
+              (settings.scene_ai_detect
+                ? isAiMsg && (await detectSceneBreakAI(msgText, prevAiMsg))
+                : detectSceneBreakHeuristic(msgText));
 
             if (isAiMsg) prevAiMsg = msgText;
 
             if (isBreak) {
+              // A reply that opens a new scene takes the user message it
+              // answers along, the same way the live path treats an exchange.
+              const carried = isAiMsg && sceneBuffer.at(-1)?.is_user ? [sceneBuffer.pop()] : [];
               sceneCount++;
               setStatusMessage(`Summarizing scene ${sceneCount}...`);
               const sceneSummary = await summarizeScene(sceneBuffer).catch((err) => {
@@ -2696,11 +2707,13 @@ export function bindSettingsUI(ctrl) {
                   console.error('[SmartMemory] Catch-up epistemic extraction error:', err);
                 });
               }
-              sceneBuffer = [];
+              sceneBuffer = carried;
             }
+            sceneBuffer.push(msg);
           }
 
           // Summarize any remaining messages after the last break as the current scene.
+          let tailArchived = false;
           if (!ctrl.catchUpCancelled && sceneBuffer.length >= minMessages) {
             const sceneSummary = await summarizeScene(sceneBuffer).catch((err) => {
               console.error('[SmartMemory] Catch-up final scene summary failed:', err);
@@ -2716,13 +2729,24 @@ export function bindSettingsUI(ctrl) {
                 console.error('[SmartMemory] Catch-up epistemic extraction error (final):', err);
               });
             }
+            tailArchived = Boolean(sceneSummary);
+          }
+
+          // Record where the scene in progress begins now, so the next live
+          // scene break does not summarise messages this run already covered.
+          // If the remaining messages were archived above, the next scene
+          // starts after them; otherwise they are still the open scene.
+          // Skipped when cancelled (a chat switch cancels the run).
+          if (!ctrl.catchUpCancelled && allMessages.length > 0) {
+            const liveChat = getContext().chat;
+            const firstOpen = tailArchived ? -1 : liveChat.indexOf(sceneBuffer[0]);
+            const afterLast = liveChat.indexOf(allMessages[allMessages.length - 1]) + 1;
+            setSceneStart(firstOpen >= 0 ? firstOpen : afterLast || liveChat.length);
           }
 
           await saveSceneHistory(sceneHistory).catch((err) => {
             console.error('[SmartMemory] Catch-up scene history save failed:', err);
           });
-          ctrl.sceneMessageBuffer = [];
-          ctrl.sceneBufferLastIndex = -1;
           updateTokenDisplay();
         }
 
@@ -2892,8 +2916,6 @@ export function bindSettingsUI(ctrl) {
     updateProfilesUI(null);
     updateEntityPanel(characterName);
     updateTokenDisplay();
-    ctrl.sceneMessageBuffer = [];
-    ctrl.sceneBufferLastIndex = -1;
     setStatusMessage('Chat context cleared.');
   });
 
@@ -2960,8 +2982,6 @@ export function bindSettingsUI(ctrl) {
     updateCanonUI(characterName);
     updateProfilesUI(null);
     updateTokenDisplay();
-    ctrl.sceneMessageBuffer = [];
-    ctrl.sceneBufferLastIndex = -1;
     setStatusMessage('Fresh start complete.');
     toastr.success(`All memories cleared for ${nameLabel}.`, 'Smart Memory', {
       timeOut: 4000,

@@ -7,6 +7,8 @@ import {
   parseContradictions,
   formatSummary,
   detectSceneBreakHeuristic,
+  findLatestExchangeStart,
+  fitExcerpt,
   parseProfileOutput,
 } from '../parsers.js';
 
@@ -537,4 +539,92 @@ test('parseProfileOutput: trims whitespace from sections', () => {
   assert.ok(result !== null);
   // Content should be trimmed but not empty
   assert.ok(result.character_state.length > 0);
+});
+
+// =========================================================================
+// findLatestExchangeStart
+// =========================================================================
+
+const user = (mes = 'hi') => ({ is_user: true, mes });
+const reply = (mes = 'hello') => ({ is_user: false, mes });
+const system = () => ({ is_user: false, is_system: true, mes: 'hidden' });
+
+test('findLatestExchangeStart: user message followed by one reply', () => {
+  const chat = [reply(), user(), reply(), user(), reply()];
+  assert.equal(findLatestExchangeStart(chat), 3);
+});
+
+test('findLatestExchangeStart: a second reply without a new user message stands alone', () => {
+  const chat = [reply(), user(), reply(), reply()];
+  assert.equal(findLatestExchangeStart(chat), 3);
+});
+
+test('findLatestExchangeStart: a group round starts at the user message', () => {
+  const chat = [reply(), user(), reply(), reply(), reply()];
+  assert.equal(findLatestExchangeStart(chat, 3), 1);
+  // More replies than the round can hold: only the newest reply counts.
+  assert.equal(findLatestExchangeStart(chat, 2), 4);
+});
+
+test('findLatestExchangeStart: skips system and empty messages', () => {
+  const chat = [reply(), user(), system(), reply(), { is_user: false, mes: '' }];
+  assert.equal(findLatestExchangeStart(chat), 1);
+});
+
+test('findLatestExchangeStart: chat without a user message', () => {
+  assert.equal(findLatestExchangeStart([reply()]), 0);
+  assert.equal(findLatestExchangeStart([reply(), reply()]), 1);
+});
+
+test('findLatestExchangeStart: empty or missing chat returns its length', () => {
+  assert.equal(findLatestExchangeStart([]), 0);
+  assert.equal(findLatestExchangeStart(null), 0);
+  assert.equal(findLatestExchangeStart([system()]), 1);
+});
+
+// =========================================================================
+// fitExcerpt
+// =========================================================================
+
+test('fitExcerpt: joins everything when it fits', () => {
+  assert.equal(fitExcerpt(['a', 'b', 'c'], 100), 'a\n\nb\n\nc');
+  assert.equal(fitExcerpt([], 100), '');
+  assert.equal(fitExcerpt(null, 100), '');
+});
+
+test('fitExcerpt: keeps the opening and the ending of a long passage', () => {
+  const parts = Array.from({ length: 20 }, (_, i) => `M${i}: ${'x'.repeat(100)}`);
+  const out = fitExcerpt(parts, 1000);
+  const kept = out.split('\n\n');
+  assert.ok(out.length <= 1010);
+  assert.equal(kept[0], parts[0]);
+  assert.equal(kept.at(-1), parts[19]);
+  assert.equal(kept.filter((p) => p === '[...]').length, 1);
+  // Three quarters of the room goes to the ending.
+  assert.ok(kept.indexOf('[...]') < kept.length / 2);
+});
+
+test('fitExcerpt: a head share of 0 keeps only the ending', () => {
+  const parts = Array.from({ length: 20 }, (_, i) => `M${i}: ${'x'.repeat(100)}`);
+  const kept = fitExcerpt(parts, 1000, 0).split('\n\n');
+  assert.equal(kept[0], '[...]');
+  assert.equal(kept.at(-1), parts[19]);
+});
+
+test('fitExcerpt: never repeats a message in both halves', () => {
+  const parts = ['A'.repeat(300), 'B'.repeat(300), 'C'.repeat(300)];
+  const out = fitExcerpt(parts, 700);
+  for (const letter of ['A', 'B', 'C']) {
+    assert.ok(out.split(letter).length - 1 <= 300);
+  }
+});
+
+test('fitExcerpt: cuts an oversized message instead of dropping it', () => {
+  const single = fitExcerpt(['A'.repeat(4000) + 'Z'.repeat(1000)], 1000);
+  assert.ok(single.startsWith('AA'));
+  assert.ok(single.endsWith('ZZ'));
+  assert.ok(single.length <= 1010);
+  const two = fitExcerpt(['A'.repeat(5000), 'B'.repeat(5000)], 1000);
+  assert.ok(two.startsWith('AA'));
+  assert.ok(two.endsWith('BB'));
 });

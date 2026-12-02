@@ -32,12 +32,14 @@
  * parseContradictions       - parses contradiction lines from a continuity check response
  * formatSummary             - strips model analysis scaffolding and extracts the summary text
  * detectSceneBreakHeuristic - pattern-based scene break check, no model call required
+ * findLatestExchangeStart   - chat index where the latest user message and its replies begin
  * parseProfileOutput        - extracts character_state, world_state, and relationship_matrix from profile generation output
  * parseTriggerResponse           - parses the comma-separated keyword list from a trigger generation response
  * parseRelationshipDeltaResponse - parses per-pair relationship state changes with magnitude from a delta response
  * parseEpistemicResponse         - parses the five-tag knowledge map output from an epistemic extraction pass
  * parseEpistemicRetireIndices     - extracts the set of 1-based entry indices the model flagged for retirement
  * parseStateCardResponse         - parses structured current-state field output into a Map of key -> fields
+ * fitExcerpt                     - joins formatted messages into one excerpt that fits a character budget, keeping the opening and the ending
  *
  * All new memory objects produced by the parse functions carry the full graph
  * field set (id, source_messages, entities, time_scope, valid_from, valid_to,
@@ -341,6 +343,75 @@ export function parseContradictions(text) {
       // not contradictions. Filtering them prevents inflating the badge count.
       .filter((line) => line.length > 0 && !line.endsWith(':'))
   );
+}
+
+// ---- Excerpt fitting ----------------------------------------------------
+
+/**
+ * Joins formatted messages into one excerpt that fits a character budget.
+ *
+ * When everything fits, every message is used. When it does not, the opening
+ * messages and the most recent ones are kept and the middle is replaced by a
+ * single marker line, so the model still sees how the passage began and how
+ * it ended. A message that is larger than the room left for it is cut rather
+ * than dropped, so the excerpt is never empty.
+ *
+ * @param {string[]} parts - Formatted messages, oldest first.
+ * @param {number} maxChars - Approximate character budget for the joined excerpt.
+ * @param {number} [headShare=0.25] - Share of the budget kept for the opening. 0 keeps only the ending.
+ * @returns {string} The joined excerpt.
+ */
+export function fitExcerpt(parts, maxChars, headShare = 0.25) {
+  const SEP = '\n\n';
+  const all = (parts ?? []).filter(Boolean);
+  const full = all.join(SEP);
+  if (full.length <= maxChars) return full;
+
+  const headBudget = Math.floor(maxChars * Math.min(Math.max(headShare, 0), 1));
+  const tailBudget = maxChars - headBudget;
+
+  // Opening: whole messages while they fit. If the very first message is
+  // already too long, keep its beginning.
+  const head = [];
+  let used = 0;
+  let next = 0;
+  let cutAt = -1;
+  while (next < all.length && headBudget > 0) {
+    const cost = all[next].length + SEP.length;
+    if (used + cost > headBudget) {
+      if (head.length === 0) {
+        cutAt = next;
+        head.push(all[next++].slice(0, headBudget));
+      }
+      break;
+    }
+    head.push(all[next++]);
+    used += cost;
+  }
+
+  // Ending: whole messages from the newest backwards, never reusing one that
+  // the opening already took. If the newest message is too long on its own,
+  // keep its end.
+  const tail = [];
+  used = 0;
+  for (let i = all.length - 1; i >= next && tailBudget > 0; i--) {
+    const cost = all[i].length + SEP.length;
+    if (used + cost > tailBudget) {
+      if (tail.length === 0) tail.unshift(all[i].slice(-tailBudget));
+      break;
+    }
+    tail.unshift(all[i]);
+    used += cost;
+  }
+
+  // A single oversized message: the opening took its beginning and nothing is
+  // left for the ending, so take the end of that same message.
+  if (tail.length === 0 && cutAt === all.length - 1 && tailBudget > 0) {
+    const text = all[cutAt];
+    tail.push(text.slice(Math.max(headBudget, text.length - tailBudget)));
+  }
+
+  return [...head, '[...]', ...tail].join(SEP);
 }
 
 // ---- Summary formatting -------------------------------------------------
@@ -659,6 +730,33 @@ const SCENE_BREAK_PATTERNS = [
  */
 export function detectSceneBreakHeuristic(messageText) {
   return SCENE_BREAK_PATTERNS.some((pattern) => pattern.test(messageText));
+}
+
+/**
+ * Finds where the latest exchange begins: the last user message together with
+ * the replies that followed it. When a scene break is detected, this is the
+ * first message of the new scene - everything before it belongs to the scene
+ * that ended.
+ *
+ * If more replies follow the last user message than one exchange can hold
+ * (a continued generation, or characters talking among themselves), only the
+ * newest reply counts as the exchange.
+ *
+ * @param {Array} chat - Chat message array.
+ * @param {number} [maxReplies=1] - Replies one exchange can hold: 1 in a solo chat, the number of responders in a group round.
+ * @returns {number} Chat index of the first message of the latest exchange.
+ */
+export function findLatestExchangeStart(chat, maxReplies = 1) {
+  let newestReply = -1;
+  let replies = 0;
+  for (let i = (chat?.length ?? 0) - 1; i >= 0; i--) {
+    const m = chat[i];
+    if (!m || m.is_system || !m.mes) continue;
+    if (m.is_user) return i;
+    if (newestReply === -1) newestReply = i;
+    if (++replies > maxReplies) return newestReply;
+  }
+  return newestReply === -1 ? (chat?.length ?? 0) : newestReply;
 }
 
 // ---- Epistemic extraction parser ----------------------------------------
