@@ -882,9 +882,12 @@ export async function consolidateMemories(characterName, force = false) {
         }
       }
 
-      // Replace this type's entries. Other types are untouched.
-      const otherTypes = memories.filter((m) => m.type !== type);
-      memories.splice(0, memories.length, ...otherTypes, ...reconciledType);
+      // Replace this type's active entries. Other types are untouched, and so
+      // are this type's retired entries: they are not part of base or
+      // unprocessed, so leaving them out here would delete the history of what
+      // each memory replaced.
+      const untouched = memories.filter((m) => m.type !== type || m.superseded_by);
+      memories.splice(0, memories.length, ...untouched, ...reconciledType);
 
       const before = base.length + unprocessed.length;
       const after = reconciledType.length;
@@ -904,8 +907,19 @@ export async function consolidateMemories(characterName, force = false) {
     }
   }
 
+  // The cap applies to active memories only. Retired entries are history and
+  // have their own cap: counting them here would push live memories out to
+  // make room for entries that are never injected.
   const maxMemories = settings.longterm_max_memories || 25;
-  const finalMemories = sortByTimeline(trimByPriority(memories, maxMemories));
+  const finalMemories = [
+    ...sortByTimeline(
+      trimByPriority(
+        memories.filter((m) => !m.superseded_by),
+        maxMemories,
+      ),
+    ),
+    ...memories.filter((m) => m.superseded_by).slice(-MAX_RETIRED_POOL),
+  ];
   if (dirty || finalMemories.length !== memories.length) {
     // Repair entity registry links after consolidation - consolidation replaces
     // memories with new IDs, leaving the registry with stale memory_id refs.

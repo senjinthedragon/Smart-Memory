@@ -54,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instruction when the text was placed into its injection template. The
   result could be a doubled dollar sign collapsing to one, or a copy of
   the surrounding template pasted into the middle of the text.
+- **Consolidation no longer deletes retired memories or lets them push
+  out live ones.** When a type was consolidated, every retired memory of
+  that type was dropped, together with the record of what replaced it.
+  Retired memories of the other types were counted toward the memory
+  limit, so a store with a long history could lose active memories to make
+  room for entries that are never injected. Retired memories now survive
+  consolidation and only active memories count toward the limit. This
+  applies to long-term and session memories.
 - **Edits made in the memory panels during a memory pass are no longer
   undone.** Extraction and consolidation loaded the memory list, waited on
   the model, then saved their own copy of the list over whatever was

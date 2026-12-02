@@ -571,9 +571,12 @@ export async function consolidateSessionMemories(force = false, abortCheck = nul
         getEmbeddingBatch,
       );
 
-      // Replace this type's entries. Other types are untouched.
-      const otherTypes = memories.filter((m) => m.type !== type);
-      memories.splice(0, memories.length, ...otherTypes, ...reconciledType);
+      // Replace this type's active entries. Other types are untouched, and so
+      // are this type's retired entries: they are not part of base or
+      // unprocessed, so leaving them out here would delete the history of what
+      // each memory replaced.
+      const untouched = memories.filter((m) => m.type !== type || m.superseded_by);
+      memories.splice(0, memories.length, ...untouched, ...reconciledType);
 
       const before = base.length + unprocessed.length;
       const after = reconciledType.length;
@@ -593,8 +596,17 @@ export async function consolidateSessionMemories(force = false, abortCheck = nul
     }
   }
 
+  // The cap applies to active memories only - see consolidateMemories.
   const max = settings.session_max_memories ?? 30;
-  const finalMemories = sortByTimeline(trimByPriority(memories, max));
+  const finalMemories = [
+    ...sortByTimeline(
+      trimByPriority(
+        memories.filter((m) => !m.superseded_by),
+        max,
+      ),
+    ),
+    ...memories.filter((m) => m.superseded_by).slice(-MAX_RETIRED_POOL),
+  ];
   if (dirty || finalMemories.length !== memories.length) {
     if (abortCheck?.()) return totalRemoved;
     // Repair session entity registry links - same stale-ID problem as long-term:
