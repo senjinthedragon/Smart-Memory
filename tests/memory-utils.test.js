@@ -7,6 +7,7 @@ import {
   classifyTurn,
   hybridScore,
   memoryUtilityScore,
+  planTriggerBatches,
   prioritizeMemories,
   reconcileTypeEntries,
   selectProtectedMemories,
@@ -350,4 +351,54 @@ test('carryOverUserEdits leaves a merged replacement alone', () => {
   const current = [mem('a', 'one, corrected'), mem('b', 'two')];
   const result = [mem('z', 'one and two')];
   assert.deepEqual(carryOverUserEdits(before, current, result), [mem('z', 'one and two')]);
+});
+
+// ---- planTriggerBatches ----------------------------------------------------
+
+const bare = (n) => Array.from({ length: n }, (_, i) => ({ content: `m${i}`, triggers: [] }));
+
+test('planTriggerBatches puts new memories in one batch and fills it from the backlog', () => {
+  const fresh = bare(3);
+  const backlog = bare(20);
+  const batches = planTriggerBatches(fresh, backlog, 10, 2);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].length, 10);
+  assert.deepEqual(batches[0].slice(0, 3), fresh);
+});
+
+test('planTriggerBatches works a backlog off one batch per pass', () => {
+  const batches = planTriggerBatches([], bare(25), 10, 2);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].length, 10);
+});
+
+test('planTriggerBatches handles every new memory even past one batch', () => {
+  const batches = planTriggerBatches(bare(13), bare(20), 10, 2);
+  assert.deepEqual(
+    batches.map((b) => b.length),
+    [10, 10],
+  );
+  // A full batch of new memories leaves no room for the backlog.
+  assert.deepEqual(
+    planTriggerBatches(bare(10), bare(5), 10, 2).map((b) => b.length),
+    [10],
+  );
+});
+
+test('planTriggerBatches leaves out memories with triggers or too many attempts', () => {
+  const fresh = [
+    { content: 'has', triggers: ['x'] },
+    { content: 'needs', triggers: [] },
+  ];
+  const backlog = [
+    { content: 'gave up', triggers: [], trigger_attempts: 2 },
+    { content: 'one try', triggers: [], trigger_attempts: 1 },
+    { content: 'never had the field' },
+  ];
+  const batches = planTriggerBatches(fresh, backlog, 10, 2);
+  assert.deepEqual(
+    batches[0].map((m) => m.content),
+    ['needs', 'one try', 'never had the field'],
+  );
+  assert.deepEqual(planTriggerBatches([], [], 10, 2), []);
 });

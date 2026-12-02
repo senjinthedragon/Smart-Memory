@@ -89,6 +89,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to two minutes thinking now takes under two seconds, with comparable
   keywords. Choose "Always think" in the new Thinking setting to restore
   the old behaviour.
+- **Trigger keywords are requested for several memories in one call.**
+  With model-suggested triggers on (Profile B, or the option under
+  Long-term memory), every new memory used to cost its own model call. A
+  pass that stored eight memories made eight keyword calls. They are now
+  asked for together, ten memories per call.
+- **Old memories without trigger keywords are filled in gradually.**
+  Long-term memories stored before the feature existed were all sent to the
+  model in the first pass after it was switched on, one call each, and a
+  memory the model had no useful keywords for was asked about again on
+  every later pass. They now share the spare room in a pass's keyword
+  call, and a memory that comes back empty twice is left alone.
 - **Profiles are only regenerated when something they are built from
   changed.** Character and world profiles are written from the stored
   memories and entities, not from the chat. A memory pass that stored

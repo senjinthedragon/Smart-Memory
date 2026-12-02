@@ -35,6 +35,7 @@
  * findLatestExchangeStart   - chat index where the latest user message and its replies begin
  * parseProfileOutput        - extracts character_state, world_state, and relationship_matrix from profile generation output
  * parseTriggerResponse           - parses the comma-separated keyword list from a trigger generation response
+ * parseTriggerBatchResponse      - parses the numbered keyword lists from a batched trigger generation response
  * parseRelationshipDeltaResponse - parses per-pair relationship state changes with magnitude from a delta response
  * parseEpistemicResponse         - parses the five-tag knowledge map output from an epistemic extraction pass
  * parseEpistemicRetireIndices     - extracts the set of 1-based entry indices the model flagged for retirement
@@ -574,6 +575,33 @@ export function parseTriggerResponse(response, memoryContent) {
     )
     .filter((t) => t.length >= 3 && t.length <= 40 && /[a-z]/.test(t) && !contentWords.has(t))
     .slice(0, 6);
+}
+
+// A numbered answer line: "1: a, b", "2. a, b", "[3] - a, b", "**4:** a, b".
+const TRIGGER_BATCH_LINE_RE = /^[\s*#>-]*[[(]?(\d{1,3})[\])]?[\s*]*[:.)-][\s*]*(.+)$/;
+
+/**
+ * Parses the numbered keyword lists returned by buildTriggerBatchPrompt.
+ *
+ * Each line is matched to its memory by number and then filtered exactly like
+ * a single-memory answer (see parseTriggerResponse). A memory the model
+ * skipped, or numbered out of range, gets an empty list. When a number is
+ * repeated the first line wins.
+ *
+ * @param {string} response - Raw model response to the batch prompt.
+ * @param {string[]} contents - The memory contents, in the order they were numbered.
+ * @returns {string[][]} One trigger list per memory, in the same order.
+ */
+export function parseTriggerBatchResponse(response, contents) {
+  const out = contents.map(() => []);
+  for (const line of String(response || '').split('\n')) {
+    const m = TRIGGER_BATCH_LINE_RE.exec(line);
+    if (!m) continue;
+    const idx = parseInt(m[1], 10) - 1;
+    if (idx < 0 || idx >= contents.length || out[idx].length > 0) continue;
+    out[idx] = parseTriggerResponse(m[2], contents[idx]);
+  }
+  return out;
 }
 
 // ---- Relationship delta parser ------------------------------------------

@@ -28,6 +28,7 @@
  * keywordSet                - returns the set of significant (3+ char, non-stopword) lowercase tokens from a string
  * deriveTriggers            - extracts keyword trigger candidates from a memory's content string (Profile B write path)
  * filterTriggersByFrequency - drops triggers that appear in more than `threshold` fraction of all memories
+ * planTriggerBatches        - groups the memories that still need trigger keywords into batches for one pass
  * hybridScore               - weighted blend of utility, entity overlap, arc relevance, temporal proximity,
  *                             w5 turn similarity, and contextual relevance bonus (content-word overlap + LLM triggers)
  * hybridPrioritize          - sorts a memory array by hybridScore then applies a diversity floor;
@@ -199,6 +200,37 @@ export function filterTriggersByFrequency(triggers, allMemories, threshold = 0.3
     }
     return true;
   });
+}
+
+/**
+ * Decides which memories get trigger keywords this pass and how they are
+ * grouped into model calls.
+ *
+ * Memories stored this pass always get their keywords now, in as many batches
+ * as that takes (normally one). Older memories that still have none - stored
+ * before the feature existed, or rebuilt by consolidation - only fill the
+ * spare room in those batches, or a single batch of their own when nothing
+ * new was stored, so a backlog is worked off a little every pass instead of
+ * all at once. A memory that already has keywords, or that has come back
+ * empty maxAttempts times, is left out.
+ *
+ * @param {Array<{triggers?: string[], trigger_attempts?: number}>} fresh - Memories stored this pass.
+ * @param {Array<{triggers?: string[], trigger_attempts?: number}>} backlog - Older active memories. Pass [] to never back-fill.
+ * @param {number} batchSize - Most memories per model call.
+ * @param {number} maxAttempts - Attempts after which an empty result is final.
+ * @returns {Array<Array<Object>>} Batches of memory objects (the same references that were passed in).
+ */
+export function planTriggerBatches(fresh, backlog, batchSize, maxAttempts) {
+  const needs = (m) =>
+    !(Array.isArray(m.triggers) && m.triggers.length > 0) &&
+    (m.trigger_attempts ?? 0) < maxAttempts;
+  const queue = fresh.filter(needs);
+  const spare =
+    queue.length === 0 ? batchSize : (batchSize - (queue.length % batchSize)) % batchSize;
+  queue.push(...backlog.filter(needs).slice(0, spare));
+  const batches = [];
+  for (let i = 0; i < queue.length; i += batchSize) batches.push(queue.slice(i, i + batchSize));
+  return batches;
 }
 
 /**

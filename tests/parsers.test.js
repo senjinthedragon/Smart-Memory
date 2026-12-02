@@ -10,6 +10,7 @@ import {
   findLatestExchangeStart,
   fitExcerpt,
   formatChatExcerpt,
+  parseTriggerBatchResponse,
   parseProfileOutput,
 } from '../parsers.js';
 
@@ -656,4 +657,60 @@ test('formatChatExcerpt: keeps the most recent messages when over budget', () =>
   assert.ok(out.startsWith('[...]'));
   assert.ok(out.includes('A: 29 '));
   assert.ok(!out.includes('A: 0 '));
+});
+
+// =========================================================================
+// parseTriggerBatchResponse
+// =========================================================================
+
+test('parseTriggerBatchResponse: matches numbered lines to their memories', () => {
+  const contents = ['Elara is allergic to bees.', 'Finn owes the smith a favour.'];
+  const out = parseTriggerBatchResponse(
+    '1: insects, stings, swelling, honey\n2: debt, forge, repayment',
+    contents,
+  );
+  assert.deepEqual(out, [
+    ['insects', 'stings', 'swelling', 'honey'],
+    ['debt', 'forge', 'repayment'],
+  ]);
+});
+
+test('parseTriggerBatchResponse: accepts common numbering styles', () => {
+  const contents = ['a one', 'a two', 'a three', 'a four'];
+  const out = parseTriggerBatchResponse(
+    '1. alpha, beta\n[2] - gamma, delta\n**3:** epsilon, zeta\n4) eta, theta',
+    contents,
+  );
+  assert.deepEqual(out, [
+    ['alpha', 'beta'],
+    ['gamma', 'delta'],
+    ['epsilon', 'zeta'],
+    ['eta', 'theta'],
+  ]);
+});
+
+test('parseTriggerBatchResponse: skipped and out-of-range numbers leave empty lists', () => {
+  const contents = ['first memory', 'second memory', 'third memory'];
+  const out = parseTriggerBatchResponse(
+    'Here you go:\n1: alpha, beta\n3: gamma\n7: nope',
+    contents,
+  );
+  assert.deepEqual(out, [['alpha', 'beta'], [], ['gamma']]);
+});
+
+test('parseTriggerBatchResponse: drops words already in that memory and keeps the first line per number', () => {
+  const contents = ['Elara fears the forge fire.', 'Finn sails north.'];
+  const out = parseTriggerBatchResponse(
+    '1: forge, burns, heat\n1: other, words\n2: boat, voyage, north',
+    contents,
+  );
+  assert.deepEqual(out, [
+    ['burns', 'heat'],
+    ['boat', 'voyage'],
+  ]);
+});
+
+test('parseTriggerBatchResponse: empty response gives one empty list per memory', () => {
+  assert.deepEqual(parseTriggerBatchResponse('', ['a', 'b']), [[], []]);
+  assert.deepEqual(parseTriggerBatchResponse(null, []), []);
 });

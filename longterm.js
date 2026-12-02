@@ -79,12 +79,10 @@ import {
   buildExtractionPrompt,
   buildLongtermConsolidationPrompt,
   buildSupersessionConfirmPrompt,
-  buildTriggerGenerationPrompt,
   buildRelationshipDeltaPrompt,
 } from './prompts.js';
 import {
   parseExtractionOutput,
-  parseTriggerResponse,
   parseRelationshipDeltaResponse,
   formatChatExcerpt,
 } from './parsers.js';
@@ -97,10 +95,10 @@ import {
   sortByTimeline,
   trimByPriority,
   keywordSet,
-  filterTriggersByFrequency,
   snapshotForUserEdits,
   carryOverUserEdits,
 } from './memory-utils.js';
+import { generateTriggersForMemories } from './triggers.js';
 import { batchVerify, getEmbeddingBatch, getHardwareProfile } from './embeddings.js';
 import { smLog } from './logging.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
@@ -606,29 +604,16 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
     // Runs sequentially to avoid OOM on limited VRAM (Ollama serialises anyway).
     const existingKeys = new Set(activeMemories.map((m) => `${m.type}|${m.content}`));
     if (getHardwareProfile() === 'b' || settings.longterm_triggers_enabled) {
-      for (const mem of finalActive) {
-        // Skip if triggers are already present - covers both new memories with
-        // triggers derived this pass and existing memories that survived consolidation
-        // with their triggers intact. Existing memories that lost triggers through
-        // consolidation (no triggers field) are NOT skipped, allowing recovery.
-        if (Array.isArray(mem.triggers) && mem.triggers.length > 0) continue;
-        try {
-          const triggerPrompt = buildTriggerGenerationPrompt(mem.content);
-          const triggerResponse = await generateMemoryExtract(triggerPrompt, {
-            responseLength: 60,
-            task: 'triggers',
-            quick: true,
-          });
-          const raw = parseTriggerResponse(triggerResponse, mem.content);
-          mem.triggers = filterTriggersByFrequency(raw, finalActive);
-          smLog(
-            `[SmartMemory] Triggers for "${mem.content.slice(0, 50)}": ${mem.triggers.join(', ')}`,
-          );
-        } catch (err) {
-          smLog(`[SmartMemory] Trigger generation failed: ${err.message}`);
-          mem.triggers = [];
-        }
-      }
+      // Memories stored this pass get their keywords now. Older ones that have
+      // none (stored before the feature existed, or rebuilt by consolidation)
+      // are back-filled a batch at a time. One model call per batch.
+      const isNew = (m) => !existingKeys.has(`${m.type}|${m.content}`);
+      await generateTriggersForMemories(
+        finalActive.filter(isNew),
+        finalActive.filter((m) => !isNew(m)),
+        finalActive,
+        'Triggers',
+      );
     }
 
     // Relationship delta extraction: runs after memory extraction so newly

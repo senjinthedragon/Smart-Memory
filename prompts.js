@@ -40,6 +40,7 @@
  * buildCanonSummaryPrompt          - generates a stable per-character canon narrative from arc summaries and memories
  * buildSupersessionConfirmPrompt   - binary UPDATE/INDEPENDENT prompt for model-confirmed supersession (method B)
  * buildTriggerGenerationPrompt     - asks the model for contextual trigger keywords for a single memory (Profile B)
+ * buildTriggerBatchPrompt          - the same question for several memories in one call, answered as a numbered list
  * buildRelationshipDeltaPrompt     - extracts per-pair relationship state changes with magnitude from a scene
  * buildEpistemicExtractionPrompt   - extracts a per-character knowledge map (knows/unaware/suspects/believes/hiding)
  * buildStateCardPrompt              - extracts current-state fields for known entities from a message window
@@ -739,6 +740,43 @@ export function buildTriggerGenerationPrompt(content) {
     `- Emotional or physical reactions associated with this memory\n\n` +
     `Do NOT repeat words already in the memory text. Output short single words or two-word phrases only.\n\n` +
     `Output format: keyword1, keyword2, keyword3\n` +
+    `Output:`
+  );
+}
+
+/**
+ * Asks the model for trigger keywords for several memories in one call.
+ *
+ * Same question and guidance as buildTriggerGenerationPrompt, answered as one
+ * numbered line per memory so parseTriggerBatchResponse can tell the lists
+ * apart. Used whenever more than one memory needs keywords, which turns a
+ * model call per memory into a single call.
+ *
+ * @param {string[]} contents - The memory content strings, in the order they should be numbered.
+ * @returns {string} The assembled prompt.
+ */
+export function buildTriggerBatchPrompt(contents) {
+  const list = contents
+    .map(
+      (c, i) =>
+        `${i + 1}. "${String(c ?? '')
+          .replace(/\s+/g, ' ')
+          .trim()}"`,
+    )
+    .join('\n');
+  return (
+    NO_ACTION_PREAMBLE +
+    `[KEYWORD TASK - Output numbered keyword lists only. Do NOT continue any story or explain your choices.]\n\n` +
+    `Memories:\n${list}\n\n` +
+    `For EACH numbered memory, list 4 to 6 keywords that would signal that memory is relevant to a conversation. Think broadly:\n` +
+    `- Synonyms for key concepts in the memory\n` +
+    `- Broader categories that contain the specific thing (e.g. "insects" for a bee allergy)\n` +
+    `- Situational cues - things someone would encounter or describe when this memory matters\n` +
+    `- Emotional or physical reactions associated with this memory\n\n` +
+    `Do NOT repeat words already in that memory's text. Output short single words or two-word phrases only.\n\n` +
+    `Output exactly one line per memory, starting with its number:\n` +
+    `1: keyword1, keyword2, keyword3\n` +
+    `2: keyword1, keyword2, keyword3\n` +
     `Output:`
   );
 }

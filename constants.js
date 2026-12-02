@@ -177,6 +177,20 @@ export function generateMemoryId() {
 }
 
 /**
+ * How many memories share one trigger keyword call. Asking for the keywords
+ * of several memories at once replaces one model call per memory with one
+ * call per batch.
+ */
+export const TRIGGER_BATCH_SIZE = 10;
+
+/**
+ * How often a memory may come back from trigger generation with no usable
+ * keywords before it is left alone. Without a limit, a memory the model has
+ * nothing to say about costs a model call on every pass, forever.
+ */
+export const TRIGGER_MAX_ATTEMPTS = 2;
+
+/**
  * Short fingerprint of a string. Not cryptographic - used to tell whether the
  * input of an expensive step is the same as last time.
  * @param {string} text

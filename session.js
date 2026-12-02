@@ -58,12 +58,8 @@ import {
   resolveEntityNames,
   reconcileEntityRegistry,
 } from './graph-migration.js';
-import {
-  buildSessionExtractionPrompt,
-  buildSessionConsolidationPrompt,
-  buildTriggerGenerationPrompt,
-} from './prompts.js';
-import { parseSessionOutput, parseTriggerResponse, formatChatExcerpt } from './parsers.js';
+import { buildSessionExtractionPrompt, buildSessionConsolidationPrompt } from './prompts.js';
+import { parseSessionOutput, formatChatExcerpt } from './parsers.js';
 import {
   batchVerify,
   getEmbeddingBatch,
@@ -80,10 +76,10 @@ import {
   selectProtectedMemories,
   sortByTimeline,
   trimByPriority,
-  filterTriggersByFrequency,
   snapshotForUserEdits,
   carryOverUserEdits,
 } from './memory-utils.js';
+import { generateTriggersForMemories } from './triggers.js';
 import { smLog } from './logging.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
@@ -408,26 +404,14 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
     // newly added session memories. Same path as long-term, runs sequentially.
     const existingKeys = new Set(existing.map((m) => `${m.type}|${m.content}`));
     if (getHardwareProfile() === 'b' || settings.longterm_triggers_enabled) {
-      for (const mem of finalActive) {
-        if (existingKeys.has(`${mem.type}|${mem.content}`)) continue;
-        if (Array.isArray(mem.triggers) && mem.triggers.length > 0) continue;
-        try {
-          const triggerPrompt = buildTriggerGenerationPrompt(mem.content);
-          const triggerResponse = await generateMemoryExtract(triggerPrompt, {
-            responseLength: 60,
-            task: 'triggers',
-            quick: true,
-          });
-          const raw = parseTriggerResponse(triggerResponse, mem.content);
-          mem.triggers = filterTriggersByFrequency(raw, finalActive);
-          smLog(
-            `[SmartMemory] Session triggers for "${mem.content.slice(0, 50)}": ${mem.triggers.join(', ')}`,
-          );
-        } catch (err) {
-          smLog(`[SmartMemory] Session trigger generation failed: ${err.message}`);
-          mem.triggers = [];
-        }
-      }
+      // Only memories stored this pass - session memories are short-lived, so
+      // older ones are not back-filled. One model call per batch.
+      await generateTriggersForMemories(
+        finalActive.filter((m) => !existingKeys.has(`${m.type}|${m.content}`)),
+        [],
+        finalActive,
+        'Session triggers',
+      );
     }
 
     // Resolve entity names to ids for any new memories that carried
