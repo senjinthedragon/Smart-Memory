@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so the next real reply could be skipped by scene detection and
   extraction, and an open "Previously on..." recap was closed for no
   reason. Thanks to Avinash99b, whose pull request pointed at this. (#12)
+- **Deleting messages no longer pauses memory for the following turns.**
+  After messages were deleted, new replies were mistaken for swipes until
+  the chat had grown back past its old length. During that stretch there
+  was no scene detection, no extraction and no summary update. Deleting
+  ten messages meant roughly five exchanges went unrecorded.
 - **Extraction prompts can no longer outgrow the model's context.** Story
   arc extraction sent the last 100 messages on every pass with no size
   limit, which reached 46,000 tokens in a 52-message chat on a 32K model.

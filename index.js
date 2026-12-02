@@ -2096,10 +2096,15 @@ jQuery(async function () {
     abortCurrentMemoryGeneration();
   });
 
-  // When messages are deleted the stored scene start can point past the end
-  // of the chat. Pull it back so the scene in progress does not skip the
-  // messages written after the deletion.
+  // When messages are deleted, everything that remembers a chat position has
+  // to follow the chat down.
   eventSource.on(event_types.MESSAGE_DELETED, () => {
+    // Without this the next replies are no longer than the remembered length,
+    // look like swipes, and are skipped by the whole pipeline until the chat
+    // has regrown past its old length.
+    lastKnownChatLength = Math.min(lastKnownChatLength, getContext().chat?.length ?? 0);
+    // The stored scene start can point past the end of the chat. Pull it back
+    // so the scene in progress does not skip the messages written afterwards.
     if (getSettings().enabled) ensureSceneStart();
   });
 
