@@ -22,8 +22,9 @@
  *
  * Defines the extension/module name, chatMetadata key, setExtensionPrompt
  * injection keys, and the valid memory type enums for both long-term and
- * session memory. Also exports estimateTokens for injection budget checks
- * and generateMemoryId for stable UUID assignment.
+ * session memory. Also exports estimateTokens for injection budget checks,
+ * generateMemoryId for stable UUID assignment, and hashText for cheap
+ * "did the input change" fingerprints.
  *
  * PROMPT_KEY_TRIGGERED is the secondary IN_CHAT slot used by the activation
  * triggers feature to inject contextually relevant long-term memories closer
@@ -173,4 +174,17 @@ export function generateMemoryId() {
     const r = (Math.random() * 16) | 0;
     return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
   });
+}
+
+/**
+ * Short fingerprint of a string. Not cryptographic - used to tell whether the
+ * input of an expensive step is the same as last time.
+ * @param {string} text
+ * @returns {string}
+ */
+export function hashText(text) {
+  let h = 5381;
+  const s = String(text ?? '');
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return `${s.length.toString(36)}-${(h >>> 0).toString(36)}`;
 }

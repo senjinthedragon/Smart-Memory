@@ -89,6 +89,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to two minutes thinking now takes under two seconds, with comparable
   keywords. Choose "Always think" in the new Thinking setting to restore
   the old behaviour.
+- **Profiles are only regenerated when something they are built from
+  changed.** Character and world profiles are written from the stored
+  memories and entities, not from the chat. A memory pass that stored
+  nothing new used to ask the model for the same profile again. That call
+  is now skipped, which saves one of the longest calls of a pass. The
+  Regenerate Profiles Now button still always asks the model.
 - **Scene summaries read more of the scene.** A long scene is no longer cut
   to its first 2000 characters. Up to about 2000 tokens are used, and when a
   scene is longer than that its opening and its ending are kept and the

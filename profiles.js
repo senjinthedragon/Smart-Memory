@@ -27,14 +27,16 @@
  * all three sections at once to minimise round-trips on local hardware.
  *
  * Stored in chatMetadata.smartMemory.profiles as a per-character map:
- *   { [characterName]: { character_state, world_state, relationship_matrix, generated_at } }
+ *   { [characterName]: { character_state, world_state, relationship_matrix, generated_at, input_key } }
+ * input_key is a fingerprint of the prompt the profile was generated from. It
+ * lets generateProfiles skip the model call when nothing it reads has changed.
  *
  * In group chats each member has their own entry so switching the character
  * selector in the settings panel shows the correct character's profile.
  *
  * loadProfiles         - returns stored profiles for a character from chatMetadata (null if none)
  * areProfilesStale     - true if a character's profiles are older than the configured threshold
- * generateProfiles     - calls the model and saves the result; returns the profiles
+ * generateProfiles     - calls the model and saves the result; returns the profiles (skips the call when the inputs are unchanged)
  * injectProfiles       - pushes the specified character's profiles into the prompt
  * clearProfiles        - removes stored profiles and clears the injection slot
  */
@@ -46,7 +48,13 @@ import {
 } from '../../../../script.js';
 import { getContext, extension_settings } from '../../../extensions.js';
 import { generateMemoryExtract } from './generate.js';
-import { estimateTokens, MODULE_NAME, META_KEY, PROMPT_KEY_PROFILES } from './constants.js';
+import {
+  estimateTokens,
+  hashText,
+  MODULE_NAME,
+  META_KEY,
+  PROMPT_KEY_PROFILES,
+} from './constants.js';
 import { loadCharacterMemories, formatMemoriesForPrompt } from './longterm.js';
 import { loadSessionMemories } from './session.js';
 import { loadCharacterEntityRegistry } from './graph-migration.js';
@@ -112,11 +120,17 @@ export function areProfilesStale(thresholdMs = DEFAULT_STALE_THRESHOLD_MS, chara
  * registry. Passes them all to buildProfileGenerationPrompt in one call.
  * Returns null and logs a warning if the model produces unparseable output.
  *
+ * The profile is built only from stored memories and entities, never from the
+ * chat. When none of them changed since the last generation the model would
+ * be asked the identical question again, so the stored profile is returned
+ * without a model call unless force is set.
+ *
  * @param {string} characterName - Active character name.
  * @param {Function|null} [abortCheck] - Optional zero-arg function; if it returns true the write is skipped (chat switched).
+ * @param {boolean} [force=false] - Regenerate even when the inputs are unchanged (the Regenerate button).
  * @returns {Promise<{character_state: string, world_state: string, relationship_matrix: string, generated_at: number}|null>}
  */
-export async function generateProfiles(characterName, abortCheck = null) {
+export async function generateProfiles(characterName, abortCheck = null, force = false) {
   const settings = extension_settings[MODULE_NAME];
   if (!settings.profiles_enabled || !characterName) return null;
 
@@ -144,6 +158,13 @@ export async function generateProfiles(characterName, abortCheck = null) {
 
   const prompt = buildProfileGenerationPrompt(characterName, ltText, sessText, entities);
 
+  const inputKey = hashText(prompt);
+  const stored = loadProfiles(characterName);
+  if (!force && stored?.input_key === inputKey) {
+    smLog('[SmartMemory] Profiles unchanged - memories and entities are the same as last time.');
+    return stored;
+  }
+
   try {
     const response = await generateMemoryExtract(prompt, {
       responseLength: settings.profiles_response_length ?? 600,
@@ -162,7 +183,7 @@ export async function generateProfiles(characterName, abortCheck = null) {
       return null;
     }
 
-    const profiles = { ...parsed, generated_at: Date.now() };
+    const profiles = { ...parsed, generated_at: Date.now(), input_key: inputKey };
     if (abortCheck?.()) return null;
     await saveProfiles(profiles, characterName);
     return profiles;

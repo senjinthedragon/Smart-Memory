@@ -132,7 +132,7 @@ After each extraction pass, Smart Memory generates compact state snapshots from 
 - **World state** - active threads in the setting, recent developments, current scene context
 - **Relationship matrix** - one-line directional summary per named entity with a confidence score
 
-Profiles are regenerated after each extraction pass and on chat load if stale. On Profile B, an optional message-count schedule can keep them fresh between extraction passes. A manual regenerate button is available in the settings panel.
+Profiles are regenerated after each extraction pass. They are built from the stored memories and entities, not from the chat, so a pass that stored nothing new leaves them as they are and costs no model call. On Profile B, an optional message-count schedule can keep them fresh between extraction passes. A manual regenerate button is available in the settings panel and always asks the model.
 
 In group chats, each character has their own independent profile. Switching the character selector updates the profiles panel to show that character's snapshot, and each character's profile is added to context when they are about to respond.
 

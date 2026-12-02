@@ -3208,7 +3208,8 @@ export function bindSettingsUI(ctrl) {
     $(this).prop('disabled', true);
     setStatusMessage('Generating profiles...');
     try {
-      const profiles = await generateProfiles(characterName);
+      // The button always asks the model, even when nothing changed.
+      const profiles = await generateProfiles(characterName, null, true);
       if (profiles) {
         injectProfiles(characterName);
         updateProfilesUI(profiles);
