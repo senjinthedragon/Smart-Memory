@@ -55,6 +55,7 @@ import {
   META_KEY,
   PROMPT_KEY_PROFILES,
 } from './constants.js';
+import { getInjectBudget } from './memory-utils.js';
 import { loadCharacterMemories, formatMemoriesForPrompt } from './longterm.js';
 import { loadSessionMemories } from './session.js';
 import { loadCharacterEntityRegistry } from './graph-migration.js';
@@ -250,7 +251,7 @@ export function injectProfiles(characterName) {
     return;
   }
 
-  const budget = settings.profiles_inject_budget ?? 200;
+  const budget = getInjectBudget('profiles', settings);
   const sections = [
     profiles.character_state,
     profiles.world_state,

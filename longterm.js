@@ -97,6 +97,7 @@ import {
   keywordSet,
   snapshotForUserEdits,
   carryOverUserEdits,
+  getInjectBudget,
 } from './memory-utils.js';
 import { generateTriggersForMemories } from './triggers.js';
 import { batchVerify, getEmbeddingBatch, getHardwareProfile } from './embeddings.js';
@@ -981,7 +982,7 @@ export async function injectMemories(characterName, updateTelemetry = false) {
   // Trim to token budget using hybrid scoring when current-turn context is
   // available. On chat load (updateTelemetry=false) there is no "current turn"
   // to read entity mentions from, so plain utility scoring is used instead.
-  const budget = settings.longterm_inject_budget ?? 500;
+  const budget = getInjectBudget('longterm', settings);
   const fullTokens = estimateTokens(memories.map((m) => `- ${m.content}`).join('\n'));
   const protectedSet = new Set(
     selectProtectedMemories(memories, ['relationship', 'preference', 'fact']),

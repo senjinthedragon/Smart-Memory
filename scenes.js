@@ -62,6 +62,7 @@ import {
   SCENE_SUMMARY_MAX_CHARS,
   SCENE_FALLBACK_MESSAGES,
 } from './constants.js';
+import { getInjectBudget } from './memory-utils.js';
 import { buildSceneDetectPrompt, SCENE_SUMMARY_PROMPT } from './prompts.js';
 import {
   detectSceneBreakHeuristic,
@@ -435,7 +436,7 @@ export function injectSceneHistory() {
   // Trim to token budget: drop oldest scenes (from the front) until we fit.
   // If a single scene still exceeds the budget, hard-truncate so the injection
   // is always within the cap regardless of individual summary length.
-  const budget = settings.scene_inject_budget ?? 300;
+  const budget = getInjectBudget('scenes', settings);
   const fullText = history.map((sc, i) => `Scene ${i + 1}: ${sc.summary}`).join('\n');
   const fullTokens = estimateTokens(`Previous scenes:\n${fullText}`);
   const trimmed = [...history];

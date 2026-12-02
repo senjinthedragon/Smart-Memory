@@ -4,6 +4,7 @@ import {
   adaptiveBudgets,
   buildCurrentSceneStateBlock,
   carryOverUserEdits,
+  getInjectBudget,
   classifyTurn,
   hybridScore,
   memoryUtilityScore,
@@ -11,6 +12,7 @@ import {
   prioritizeMemories,
   reconcileTypeEntries,
   selectProtectedMemories,
+  setPassTurnType,
   snapshotForUserEdits,
   sortByTimeline,
   trimByPriority,
@@ -401,4 +403,43 @@ test('planTriggerBatches leaves out memories with triggers or too many attempts'
     ['needs', 'one try', 'never had the field'],
   );
   assert.deepEqual(planTriggerBatches([], [], 10, 2), []);
+});
+
+// ---- getInjectBudget -------------------------------------------------------
+
+test('getInjectBudget returns the configured budget outside a pass', () => {
+  setPassTurnType(null);
+  const settings = { longterm_inject_budget: 450, arcs_inject_budget: 700 };
+  assert.equal(getInjectBudget('longterm', settings), 450);
+  assert.equal(getInjectBudget('arcs', settings), 700);
+  // Unset tiers fall back to their defaults.
+  assert.equal(getInjectBudget('session', settings), 400);
+  assert.equal(getInjectBudget('scenes', settings), 300);
+  assert.equal(getInjectBudget('profiles', settings), 200);
+});
+
+test('getInjectBudget shifts by turn type during a pass and leaves settings alone', () => {
+  const settings = {
+    longterm_inject_budget: 500,
+    session_inject_budget: 400,
+    scene_inject_budget: 300,
+    arcs_inject_budget: 400,
+    profiles_inject_budget: 200,
+  };
+  const before = { ...settings };
+  setPassTurnType('action');
+  try {
+    const shifted = adaptiveBudgets(settings, 'action');
+    assert.equal(getInjectBudget('session', settings), shifted.session);
+    assert.equal(getInjectBudget('longterm', settings), shifted.longterm);
+    assert.notEqual(getInjectBudget('session', settings), settings.session_inject_budget);
+    // A budget changed during the pass (a slider, auto-tune) is picked up at once.
+    settings.session_inject_budget = 800;
+    assert.equal(getInjectBudget('session', settings), adaptiveBudgets(settings, 'action').session);
+    settings.session_inject_budget = 400;
+  } finally {
+    setPassTurnType(null);
+  }
+  assert.deepEqual(settings, before);
+  assert.equal(getInjectBudget('session', settings), 400);
 });

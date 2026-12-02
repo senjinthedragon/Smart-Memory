@@ -63,6 +63,7 @@ import {
   PROMPT_KEY_ARCS,
   EXTRACTION_MAX_CHARS,
 } from './constants.js';
+import { getInjectBudget } from './memory-utils.js';
 import { buildArcExtractionPrompt, buildArcSummaryPrompt } from './prompts.js';
 import { parseArcOutput, formatChatExcerpt } from './parsers.js';
 import { loadSceneHistory } from './scenes.js';
@@ -880,7 +881,7 @@ export function injectArcs() {
   // Trim to token budget: drop oldest arcs (from the front) until we fit.
   // If a single arc still exceeds the budget, hard-truncate its content so the
   // injection is always within the cap regardless of individual entry length.
-  const budget = settings.arcs_inject_budget ?? 400;
+  const budget = getInjectBudget('arcs', settings);
   const fullTokens = estimateTokens(
     `Active story threads:\n${arcs.map((a) => `- ${a.content}`).join('\n')}`,
   );

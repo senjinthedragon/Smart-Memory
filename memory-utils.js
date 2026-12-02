@@ -35,6 +35,8 @@
  *                             accepts embedFn, lastTurnText, w5, and recentText in context
  * classifyTurn              - heuristic turn-type classifier (dialogue/action/transition/intimate)
  * adaptiveBudgets           - adjusts injection budgets per tier based on turn type
+ * setPassTurnType           - sets (or clears) the turn type whose budget shift applies to injections
+ * getInjectBudget           - the token budget a tier injects with right now
  * snapshotForUserEdits      - records the user-visible state of a memory list before a slow operation
  * carryOverUserEdits        - re-applies deletions, edits and additions the user made while that operation ran
  *
@@ -1010,4 +1012,47 @@ export function adaptiveBudgets(settings, turnType) {
   }
 
   return adjusted;
+}
+
+// Setting key and default per tier, for tiers whose budget shifts by turn type.
+const ADAPTIVE_TIER_SETTINGS = {
+  longterm: ['longterm_inject_budget', 500],
+  session: ['session_inject_budget', 400],
+  scenes: ['scene_inject_budget', 300],
+  arcs: ['arcs_inject_budget', 400],
+  profiles: ['profiles_inject_budget', 200],
+};
+
+// The turn type of the extraction pass in progress, or null outside a pass.
+let passTurnType = null;
+
+/**
+ * Sets the turn type whose budget shift applies to injections made from now
+ * on. An extraction pass sets it at its start and clears it (null) when it
+ * ends, so the injections it performs lean toward what the current turn needs
+ * while everything outside a pass uses the budgets exactly as configured.
+ *
+ * This replaces writing the shifted numbers into the settings object for the
+ * length of the pass. The settings now always hold what the user chose, so
+ * they cannot be saved, shown or auto-tuned in their shifted form.
+ *
+ * @param {'dialogue'|'action'|'transition'|'intimate'|null} turnType
+ */
+export function setPassTurnType(turnType) {
+  passTurnType = turnType ?? null;
+}
+
+/**
+ * Returns the token budget a tier should inject with right now: the
+ * configured budget, shifted for the current turn type while an extraction
+ * pass is running (see setPassTurnType and adaptiveBudgets).
+ *
+ * @param {'longterm'|'session'|'scenes'|'arcs'|'profiles'} tier
+ * @param {Object} settings - The extension settings object.
+ * @returns {number}
+ */
+export function getInjectBudget(tier, settings) {
+  if (passTurnType) return adaptiveBudgets(settings, passTurnType)[tier];
+  const [key, fallback] = ADAPTIVE_TIER_SETTINGS[tier];
+  return settings[key] ?? fallback;
 }

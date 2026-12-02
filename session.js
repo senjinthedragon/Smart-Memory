@@ -78,6 +78,7 @@ import {
   trimByPriority,
   snapshotForUserEdits,
   carryOverUserEdits,
+  getInjectBudget,
 } from './memory-utils.js';
 import { generateTriggersForMemories } from './triggers.js';
 import { smLog } from './logging.js';
@@ -657,7 +658,7 @@ export async function injectSessionMemories(updateTelemetry = false) {
 
   // Trim to token budget using hybrid scoring on real AI turns, plain utility
   // scoring on chat load (no "current turn" to extract entity mentions from).
-  const budget = settings.session_inject_budget ?? 400;
+  const budget = getInjectBudget('session', settings);
   const fullTokens = estimateTokens(formatSessionMemories(memories));
   const protectedSet = new Set(selectProtectedMemories(memories, ['development', 'scene']));
 

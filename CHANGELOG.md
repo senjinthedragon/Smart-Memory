@@ -38,6 +38,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a position and survives reloads. Chats that already hold a wrong scene
   keep it until it is pushed out by new ones or deleted in the Scene History
   panel; Memorize Chat rebuilds the list.
+- **Your token budgets are no longer rewritten while a memory pass runs.**
+  A pass shifts the budgets a little toward what the current turn needs
+  (more session detail in an action scene, more long-term in dialogue).
+  It did that by overwriting the five budget settings and putting them
+  back at the end. Closing or reloading the tab during a pass saved the
+  shifted numbers as your budgets, a slider you moved during a pass
+  snapped back, and Auto-tune saw a "change" on almost every pass: it
+  re-injected every tier and had half of what it set overwritten a moment
+  later. The shift is now applied at injection time and the settings are
+  never touched.
 - **Edits made in the memory panels during a memory pass are no longer
   undone.** Extraction and consolidation loaded the memory list, waited on
   the model, then saved their own copy of the list over whatever was

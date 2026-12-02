@@ -130,7 +130,7 @@ import {
   seedCharacterEntity,
 } from './graph-migration.js';
 import { generateProfiles, injectProfiles, loadProfiles } from './profiles.js';
-import { classifyTurn, adaptiveBudgets } from './memory-utils.js';
+import { classifyTurn, setPassTurnType } from './memory-utils.js';
 import { clearUnifiedSlot, maybeInjectUnified } from './unified-inject.js';
 import { registerSmartMemoryMacros } from './macros.js';
 import { smLog } from './logging.js';
@@ -713,30 +713,16 @@ async function onCharacterMessageRendered(messageId, type) {
           // Awaiting here also prevents compaction/scene detection on the next
           // message from racing against an ongoing extraction and corrupting
           // ST's TempResponseLength singleton (the same hazard fixed in 1.0.1).
-          // Capture original budgets before entering try/finally so the finally
-          // block can restore them regardless of where the error occurred.
-          const originalBudgets = {
-            longterm_inject_budget: settings.longterm_inject_budget,
-            session_inject_budget: settings.session_inject_budget,
-            scene_inject_budget: settings.scene_inject_budget,
-            arcs_inject_budget: settings.arcs_inject_budget,
-            profiles_inject_budget: settings.profiles_inject_budget,
-          };
           const activityHandle = startActivityLoader(settings, 'Extracting memories...');
           try {
             let total = 0;
 
-            // Classify the current turn and apply adaptive per-tier token budgets.
-            // The last AI message drives the classifier; budgets are patched directly
-            // into settings so injection calls pick them up without signature changes.
-            const lastAiMessage = context.chat?.at(-1)?.mes ?? '';
-            const turnType = classifyTurn(lastAiMessage);
-            const budgets = adaptiveBudgets(settings, turnType);
-            settings.longterm_inject_budget = budgets.longterm;
-            settings.session_inject_budget = budgets.session;
-            settings.scene_inject_budget = budgets.scenes;
-            settings.arcs_inject_budget = budgets.arcs;
-            settings.profiles_inject_budget = budgets.profiles;
+            // Classify the current turn so the injections made during this pass
+            // shift their token budgets toward what the turn needs. The last AI
+            // message drives the classifier. The settings themselves are not
+            // touched: the injectors ask getInjectBudget(), which applies the
+            // shift while a turn type is set.
+            setPassTurnType(classifyTurn(context.chat?.at(-1)?.mes ?? ''));
 
             if (chatChanged()) throw CHAT_SWITCHED;
             if (settings.session_enabled && sessionWindow.length > 0 && !isFreshStart()) {
@@ -926,13 +912,9 @@ async function onCharacterMessageRendered(messageId, type) {
           } finally {
             smLog(`[SmartMemory] Solo extraction finished at ${new Date().toISOString()}`);
             stopActivityLoader(activityHandle);
-            // Restore original budget settings so chat-load / settings-change injection
-            // paths use the user's configured values, not this turn's adapted values.
-            // saveSettingsDebounced is called here rather than inside the try block to
-            // ensure the debounce never fires while adapted budgets are still patched in.
-            // On Ollama, LLM calls take several seconds - long enough for a 1000ms debounce
-            // to fire with wrong values and persist them to disk.
-            Object.assign(settings, originalBudgets);
+            // End the per-turn budget shift so chat-load and settings-change
+            // injections use the budgets exactly as configured.
+            setPassTurnType(null);
             saveSettingsDebounced();
             extractionRunning = false;
           }
@@ -1071,6 +1053,9 @@ function onChatChanged() {
  */
 async function onChatChangedImpl() {
   ++chatLoadId;
+  // A pass still running for the previous chat must not shift the budgets of
+  // the injections made for this one.
+  setPassTurnType(null);
 
   // Reset per-load flags so warnings and trim indicators start fresh for the new chat.
   resetEpistemicWarnFlag();
@@ -1620,26 +1605,13 @@ async function onGroupWrapperFinished({ type } = {}) {
             messagesSinceLastExtraction = 0;
             setStatusMessage('Extracting memories...');
 
-            const originalBudgets = {
-              longterm_inject_budget: settings.longterm_inject_budget,
-              session_inject_budget: settings.session_inject_budget,
-              scene_inject_budget: settings.scene_inject_budget,
-              arcs_inject_budget: settings.arcs_inject_budget,
-              profiles_inject_budget: settings.profiles_inject_budget,
-            };
             const activityHandle = startActivityLoader(settings, 'Extracting memories...');
 
             try {
               let total = 0;
 
-              const lastAiMessage = context.chat?.at(-1)?.mes ?? '';
-              const turnType = classifyTurn(lastAiMessage);
-              const budgets = adaptiveBudgets(settings, turnType);
-              settings.longterm_inject_budget = budgets.longterm;
-              settings.session_inject_budget = budgets.session;
-              settings.scene_inject_budget = budgets.scenes;
-              settings.arcs_inject_budget = budgets.arcs;
-              settings.profiles_inject_budget = budgets.profiles;
+              // Shift this pass's injection budgets by turn type (see the solo path).
+              setPassTurnType(classifyTurn(context.chat?.at(-1)?.mes ?? ''));
 
               if (chatChanged()) throw CHAT_SWITCHED;
               // Session extraction is chat-wide - all characters share one session store.
@@ -1843,7 +1815,7 @@ async function onGroupWrapperFinished({ type } = {}) {
             } finally {
               smLog(`[SmartMemory] Group extraction finished at ${new Date().toISOString()}`);
               stopActivityLoader(activityHandle);
-              Object.assign(settings, originalBudgets);
+              setPassTurnType(null);
               saveSettingsDebounced();
               extractionRunning = false;
             }
