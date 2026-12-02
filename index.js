@@ -2023,7 +2023,12 @@ jQuery(async function () {
     // popup - showing it after the response arrives would be confusing.
     if (recapRunningForChat !== null) recapSuppressed = true;
   });
-  eventSource.on(event_types.GENERATION_STARTED, (type) => {
+  eventSource.on(event_types.GENERATION_STARTED, (type, _options, dryRun) => {
+    // A dry run only assembles the prompt (the Prompt Manager does this every
+    // time it re-renders on chat completion APIs). No message follows it, so
+    // MESSAGE_RECEIVED never clears the flag: the next real reply would be
+    // skipped by the pipeline, and an open recap would be closed for nothing.
+    if (dryRun) return;
     // Only track normal generations - quiet generations are background calls
     // from other extensions (e.g. auto-summary) and do not produce the
     // CHARACTER_MESSAGE_RENDERED events this flag is designed to suppress.

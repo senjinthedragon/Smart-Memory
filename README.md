@@ -754,6 +754,7 @@ Not required reading for using the extension. The [architecture diagram](https:/
 ## Contributors
 
 - **[ravenrevenge](https://github.com/ravenrevenge)** - identified the mobile overlay rendering issue and had the `<dialog>`-based fix ready before it was independently implemented
+- **[Avinash99b](https://github.com/Avinash99b)** - tracked down that SillyTavern's prompt-only dry runs were being mistaken for real generations, which made memory passes skip turns
 
 ---
 

@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a position and survives reloads. Chats that already hold a wrong scene
   keep it until it is pushed out by new ones or deleted in the Scene History
   panel; Memorize Chat rebuilds the list.
+- **Memory passes are no longer skipped after the prompt is rebuilt on chat
+  completion APIs.** SillyTavern assembles the prompt without generating
+  whenever the Prompt Manager refreshes. Smart Memory took that for the
+  start of a real generation and kept waiting for a reply that never came,
+  so the next real reply could be skipped by scene detection and
+  extraction, and an open "Previously on..." recap was closed for no
+  reason. Thanks to Avinash99b, whose pull request pointed at this. (#12)
 - **Extraction prompts can no longer outgrow the model's context.** Story
   arc extraction sent the last 100 messages on every pass with no size
   limit, which reached 46,000 tokens in a 52-message chat on a 32K model.
