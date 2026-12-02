@@ -134,6 +134,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   discarded summaries. Scene breaks are now found first and only the
   newest scenes are summarised. Perspectives & Secrets still reads every
   scene.
+- **The memory tiers are now covered by automated tests.** A small fake
+  SillyTavern lets the real extraction, consolidation, profile and
+  injection code run under `npm test` with a scripted model. Nothing
+  changes for users. It guards the fixes in this release and the
+  restructuring that follows.
 - **Trigger keywords are requested for several memories in one call.**
   With model-suggested triggers on (Profile B, or the option under
   Long-term memory), every new memory used to cost its own model call. A

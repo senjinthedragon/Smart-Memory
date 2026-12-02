@@ -1,0 +1,409 @@
+// Tests that run the real tier modules against a fake SillyTavern.
+//
+// Needs the stub loader: node --import ./tests/st-stub/register.mjs --test tests/
+// (that is what `npm test` and `npm run test:unit` do). The loader redirects
+// SillyTavern's modules to the fakes in tests/st-stub, where `host` holds the
+// chat, the settings, the injected prompts and the model.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { host, resetHost, setModel, makeChat } from './st-stub/host.mjs';
+import { MODULE_NAME, META_KEY, EXTRACTION_MAX_CHARS } from '../constants.js';
+import { defaultSettings } from '../settings.js';
+import { extractSessionMemories, consolidateSessionMemories } from '../session.js';
+import {
+  extractAndStoreMemories,
+  loadCharacterMemories,
+  saveCharacterMemories,
+  loadRelationshipHistory,
+  consolidateMemories,
+  injectMemories,
+} from '../longterm.js';
+import { extractArcs } from '../arcs.js';
+import { generateProfiles, loadProfiles } from '../profiles.js';
+import { setPassTurnType } from '../memory-utils.js';
+import { getMemoryCallLog } from '../generate.js';
+
+// ---- Helpers ---------------------------------------------------------------
+
+/**
+ * Fresh host with default settings, embeddings off (word overlap is used
+ * instead) and the local-hardware profile, plus any overrides.
+ */
+function setup(overrides = {}) {
+  resetHost();
+  host.extension_settings[MODULE_NAME] = {
+    ...structuredClone(defaultSettings),
+    enabled: true,
+    source: 'main',
+    hardware_profile: 'a',
+    embedding_enabled: false,
+    longterm_triggers_enabled: false,
+    ...overrides,
+  };
+  host.chatMetadata[META_KEY] = {};
+  return host.extension_settings[MODULE_NAME];
+}
+
+// Which task a prompt belongs to, read from the task tag every prompt carries.
+const TASK_TAGS = [
+  ['session-consolidation', '[SESSION MEMORY CONSOLIDATION TASK'],
+  ['session', '[SESSION MEMORY EXTRACTION'],
+  ['longterm-consolidation', '[MEMORY CONSOLIDATION TASK'],
+  ['longterm', '[MEMORY EXTRACTION TASK'],
+  ['arcs', '[STORY ARC EXTRACTION'],
+  ['relationships', '[RELATIONSHIP HISTORY TASK'],
+  ['triggers', '[KEYWORD TASK'],
+  ['profiles', '[PROFILE GENERATION TASK'],
+  ['state-ledger', '[STATE EXTRACTION TASK'],
+];
+
+/**
+ * Installs a fake model that answers per task and records what it was asked.
+ * @param {Object<string, string|function(string): string>} answers - Answer per task name.
+ * @returns {Array<{task: string, prompt: string}>} The calls, filled in as they happen.
+ */
+function scriptedModel(answers) {
+  const calls = [];
+  setModel(async (prompt) => {
+    const task = TASK_TAGS.find(([, tag]) => prompt.includes(tag))?.[0] ?? 'other';
+    calls.push({ task, prompt });
+    const answer = answers[task] ?? '';
+    return typeof answer === 'function' ? await answer(prompt) : answer;
+  });
+  return calls;
+}
+
+const tasks = (calls) => calls.map((c) => c.task);
+
+const SHORT_CHAT = [
+  'I need a blade that is light and has good reach.',
+  'Elara sets the hammer down. "For the Ashwood? You will want ash-proof steel."',
+  'You know the Ashwood?',
+  '"I grew up in Port Varen. I watched ships go in from that side. Few came back."',
+  'Then you know why I need it by dawn.',
+  '"Dawn. Come to the east door, not the front."',
+];
+
+// ---- Session extraction ----------------------------------------------------
+
+test('session extraction stores what the model returns, with ids, and saves the chat', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  const calls = scriptedModel({
+    session:
+      '[scene:2:session] The forge is dim, lit by a single flame.\n' +
+      '[revelation:3:session] Elara grew up in Port Varen near the Ashwood.',
+  });
+
+  const added = await extractSessionMemories(host.chat);
+
+  assert.equal(added, 2);
+  assert.deepEqual(tasks(calls), ['session']);
+  const stored = host.chatMetadata[META_KEY].sessionMemories;
+  assert.equal(stored.length, 2);
+  assert.ok(stored.every((m) => typeof m.id === 'string' && m.id.length > 0));
+  assert.deepEqual(stored.map((m) => m.type).sort(), ['revelation', 'scene']);
+  assert.ok(host.saves.metadata > 0);
+});
+
+test('session extraction skips the write when the abort check fires during the model call', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  let switched = false;
+  scriptedModel({
+    session: () => {
+      switched = true; // the chat is switched while the model is working
+      return '[scene:2:session] The forge is dim.';
+    },
+  });
+
+  await extractSessionMemories(host.chat, () => switched);
+
+  assert.equal(host.chatMetadata[META_KEY].sessionMemories, undefined);
+});
+
+test('an edit made in the panel during session extraction survives the save', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  host.chatMetadata[META_KEY].sessionMemories = [
+    { id: 'keep', type: 'detail', content: 'The east door is used for night deliveries.' },
+    { id: 'gone', type: 'detail', content: 'A cat sleeps on the anvil block.' },
+  ];
+  scriptedModel({
+    session: () => {
+      // While the model works, the user edits one memory and deletes another.
+      const list = host.chatMetadata[META_KEY].sessionMemories;
+      list.find((m) => m.id === 'keep').content = 'The east door is only opened at dawn.';
+      host.chatMetadata[META_KEY].sessionMemories = list.filter((m) => m.id !== 'gone');
+      return '[revelation:3:session] Elara grew up in Port Varen near the Ashwood.';
+    },
+  });
+
+  await extractSessionMemories(host.chat);
+
+  const stored = host.chatMetadata[META_KEY].sessionMemories;
+  assert.equal(
+    stored.find((m) => m.id === 'keep').content,
+    'The east door is only opened at dawn.',
+  );
+  assert.equal(
+    stored.find((m) => m.id === 'gone'),
+    undefined,
+  );
+  assert.ok(stored.some((m) => m.content.includes('Port Varen')));
+});
+
+// ---- Long-term extraction --------------------------------------------------
+
+const LONGTERM_ANSWER =
+  '[fact:2:permanent] Elara grew up near Port Varen on the south coast.\n' +
+  '[fact:2:permanent] Elara has a burn scar on her right forearm from a forge accident.\n' +
+  '[relationship:3:permanent] We trade favours and she trusts me with the east door.';
+
+test('long-term extraction asks for relationships only when Relationship History is on', async () => {
+  setup({ relationships_enabled: false });
+  host.chat = makeChat(SHORT_CHAT);
+  let calls = scriptedModel({ longterm: LONGTERM_ANSWER });
+  await extractAndStoreMemories('Elara', host.chat);
+  assert.deepEqual(tasks(calls), ['longterm']);
+  assert.equal(loadCharacterMemories('Elara').length, 3);
+  assert.equal(Object.keys(loadRelationshipHistory('Elara')).length, 0);
+
+  setup({ relationships_enabled: true });
+  host.chat = makeChat(SHORT_CHAT);
+  calls = scriptedModel({
+    longterm: LONGTERM_ANSWER,
+    relationships: 'Elara -> User: trusting(medium), guarded(low)',
+  });
+  await extractAndStoreMemories('Elara', host.chat);
+  assert.deepEqual(tasks(calls), ['longterm', 'relationships']);
+  assert.ok(Object.keys(loadRelationshipHistory('Elara')).length > 0);
+});
+
+test('trigger keywords for the memories of one pass are asked for in a single call', async () => {
+  setup({ relationships_enabled: false, longterm_triggers_enabled: true });
+  host.chat = makeChat(SHORT_CHAT);
+  const calls = scriptedModel({
+    longterm: LONGTERM_ANSWER,
+    triggers:
+      '1: childhood, harbour, hometown\n2: injury, wound, heat\n3: loyalty, secret, bargain',
+  });
+
+  await extractAndStoreMemories('Elara', host.chat);
+
+  assert.deepEqual(tasks(calls), ['longterm', 'triggers']);
+  const stored = loadCharacterMemories('Elara');
+  assert.equal(stored.length, 3);
+  assert.ok(stored.every((m) => Array.isArray(m.triggers) && m.triggers.length > 0));
+});
+
+test('a memory that never gets trigger keywords stops being asked about', async () => {
+  setup({ relationships_enabled: false, longterm_triggers_enabled: true });
+  saveCharacterMemories('Elara', [
+    { id: 'old', type: 'fact', content: 'Elara keeps bees behind the forge.', triggers: [] },
+  ]);
+  const answers = [
+    '[fact:2:permanent] Elara grew up near Port Varen on the south coast.',
+    '[fact:2:permanent] Elara has a burn scar on her right forearm.',
+    '[fact:2:permanent] Elara sells blades to the harbour guard every spring.',
+    '[fact:2:permanent] Elara refuses to work silver since her apprenticeship.',
+  ];
+  let pass = 0;
+  // The model only ever returns keywords for the first line of a batch, so the
+  // old memory (always listed after the new one) keeps coming back empty.
+  const calls = scriptedModel({
+    longterm: () => answers[pass++],
+    triggers: (prompt) =>
+      prompt.includes('numbered keyword lists') ? '1: alpha, beta, gamma' : '',
+  });
+
+  for (let i = 0; i < answers.length; i++) {
+    host.chat = makeChat(SHORT_CHAT);
+    await extractAndStoreMemories('Elara', host.chat);
+  }
+
+  const triggerCalls = calls.filter((c) => c.task === 'triggers');
+  // Passes 1 and 2 include the old memory; after two empty results it is left out.
+  assert.equal(triggerCalls.filter((c) => c.prompt.includes('keeps bees')).length, 2);
+  const old = loadCharacterMemories('Elara').find((m) => m.id === 'old');
+  assert.equal(old.trigger_attempts, 2);
+});
+
+test('extraction prompts stay within the excerpt budget however long the messages are', async () => {
+  setup({ relationships_enabled: false });
+  host.chat = makeChat(
+    Array.from({ length: 40 }, (_, i) => `Message ${i}. ${'word '.repeat(700)}`),
+  );
+  const calls = scriptedModel({});
+
+  await extractSessionMemories(host.chat);
+  await extractAndStoreMemories('Elara', host.chat);
+  await extractArcs(host.chat, 'Elara');
+
+  assert.deepEqual(tasks(calls), ['session', 'longterm', 'arcs']);
+  for (const call of calls) {
+    // The excerpt is capped; the rest of the prompt is instructions.
+    assert.ok(
+      call.prompt.length < EXTRACTION_MAX_CHARS + 12000,
+      `${call.task} prompt is ${call.prompt.length} characters`,
+    );
+    // The most recent message is what is kept.
+    assert.ok(call.prompt.includes('Message 39.'));
+    assert.ok(!call.prompt.includes('Message 0.'));
+  }
+});
+
+// ---- Consolidation ---------------------------------------------------------
+
+test('consolidation keeps retired memories and does not count them toward the limit', async () => {
+  setup({ consolidation_enabled: true, longterm_max_memories: 3 });
+  const retired = (n) => ({
+    id: `r${n}`,
+    type: 'fact',
+    content: `Retired fact number ${n} about an old address.`,
+    consolidated: true,
+    superseded_by: 'a1',
+  });
+  saveCharacterMemories('Elara', [
+    retired(1),
+    retired(2),
+    retired(3),
+    { id: 'a1', type: 'fact', content: 'Elara lives above the forge.', consolidated: true },
+    { id: 'a2', type: 'fact', content: 'Elara owns a grey cat.', consolidated: false },
+    {
+      id: 'a3',
+      type: 'fact',
+      content: 'Elara sells blades to the harbour guard.',
+      consolidated: false,
+    },
+    { id: 'a4', type: 'event', content: 'We met at the spring fair.', consolidated: true },
+  ]);
+  scriptedModel({ 'longterm-consolidation': 'NONE' });
+
+  await consolidateMemories('Elara', true);
+
+  const stored = loadCharacterMemories('Elara');
+  const active = stored.filter((m) => !m.superseded_by);
+  assert.equal(stored.filter((m) => m.superseded_by).length, 3, 'retired memories are kept');
+  assert.equal(active.length, 3, 'the limit applies to active memories only');
+});
+
+test('session consolidation carries a panel edit made during the model call', async () => {
+  setup({ consolidation_enabled: true });
+  host.chatMetadata[META_KEY].sessionMemories = [
+    {
+      id: 's1',
+      type: 'detail',
+      content: 'The east door sticks in wet weather.',
+      consolidated: false,
+    },
+    {
+      id: 's2',
+      type: 'detail',
+      content: 'A brass bell hangs over the quench tank.',
+      consolidated: false,
+    },
+    {
+      id: 's3',
+      type: 'detail',
+      content: 'The bellows were patched with sailcloth.',
+      consolidated: false,
+    },
+  ];
+  scriptedModel({
+    'session-consolidation': () => {
+      host.chatMetadata[META_KEY].sessionMemories = host.chatMetadata[
+        META_KEY
+      ].sessionMemories.filter((m) => m.id !== 's2');
+      return 'NONE';
+    },
+  });
+
+  await consolidateSessionMemories(true);
+
+  const ids = host.chatMetadata[META_KEY].sessionMemories.map((m) => m.id).sort();
+  assert.deepEqual(ids, ['s1', 's3']);
+});
+
+// ---- Profiles --------------------------------------------------------------
+
+const PROFILE_ANSWER =
+  '<character_state>Elara is wary but warming to the user.</character_state>\n' +
+  '<world_state>The Ashwood is dangerous after dark.</world_state>\n' +
+  '<relationship_matrix>Elara -> User: cautious trust.</relationship_matrix>';
+
+test('profiles are generated once and skipped while their inputs stay the same', async () => {
+  setup();
+  saveCharacterMemories('Elara', [
+    { id: 'a1', type: 'fact', content: 'Elara lives above the forge.' },
+  ]);
+  const calls = scriptedModel({ profiles: PROFILE_ANSWER });
+
+  const first = await generateProfiles('Elara');
+  if (!first) {
+    // The answer format above did not parse: fail with the reason, not a
+    // confusing count mismatch further down.
+    assert.fail('profile answer did not parse - update PROFILE_ANSWER to the current format');
+  }
+  const second = await generateProfiles('Elara');
+  assert.equal(tasks(calls).length, 1, 'unchanged inputs: no second model call');
+  assert.equal(second.generated_at, first.generated_at);
+
+  await generateProfiles('Elara', null, true);
+  assert.equal(tasks(calls).length, 2, 'force always asks the model');
+
+  saveCharacterMemories('Elara', [
+    { id: 'a1', type: 'fact', content: 'Elara lives above the forge.' },
+    { id: 'a2', type: 'fact', content: 'Elara owns a grey cat.' },
+  ]);
+  await generateProfiles('Elara');
+  assert.equal(tasks(calls).length, 3, 'a new memory changes the inputs');
+  assert.ok(loadProfiles('Elara').input_key);
+});
+
+// ---- Injection -------------------------------------------------------------
+
+test('the per-turn budget shift is applied at injection and never written to settings', async () => {
+  const settings = setup({ longterm_inject_budget: 500 });
+  saveCharacterMemories(
+    'Elara',
+    Array.from({ length: 12 }, (_, i) => ({
+      id: `m${i}`,
+      type: 'fact',
+      content: `Fact ${i}: ${'detail '.repeat(30)}`,
+      importance: 2,
+    })),
+  );
+  const before = structuredClone(settings);
+
+  setPassTurnType('action'); // long-term gets a smaller share in action turns
+  try {
+    await injectMemories('Elara');
+  } finally {
+    setPassTurnType(null);
+  }
+  const duringPass = host.prompts.smart_memory_long.value.length;
+  await injectMemories('Elara');
+  const outsidePass = host.prompts.smart_memory_long.value.length;
+
+  assert.ok(duringPass > 0);
+  assert.ok(duringPass < outsidePass, 'the shifted budget injects less long-term text');
+  assert.deepEqual(settings, before, 'settings are untouched');
+});
+
+// ---- Call log --------------------------------------------------------------
+
+test('every model call is recorded with its task label', async () => {
+  setup({ relationships_enabled: false });
+  host.chat = makeChat(SHORT_CHAT);
+  scriptedModel({ session: '[scene:2:session] The forge is dim.' });
+  const before = getMemoryCallLog().length;
+
+  await extractSessionMemories(host.chat);
+
+  const log = getMemoryCallLog();
+  assert.ok(log.length > before || log.length === 50);
+  assert.equal(log.at(-1).task, 'session');
+  assert.equal(typeof log.at(-1).ms, 'number');
+});
