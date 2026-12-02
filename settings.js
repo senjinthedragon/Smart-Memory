@@ -23,8 +23,9 @@
  * defaultSettings  - canonical default values for all extension_settings keys
  * loadSettings     - merges defaults + runs field migrations on startup
  * bindSettingsUI   - wires all settings panel controls; takes a ctrl object
- *                    with getter/setter properties for index.js state variables
- *                    so this module never imports from index.js
+ *                    with the few index.js functions it needs, so this module
+ *                    never imports from index.js. Shared flags come from
+ *                    pipeline-state.js
  */
 
 import {
@@ -131,6 +132,7 @@ import {
 import { generateProfiles, injectProfiles, clearProfiles, loadProfiles } from './profiles.js';
 import { clearUnifiedSlot, injectUnified, maybeInjectUnified } from './unified-inject.js';
 import { getTierHWStats, clearTierStats } from './trim-stats.js';
+import { state, getSelectedCharacterName } from './pipeline-state.js';
 import { showMemoryGraph } from './graph.js';
 import {
   setStatusMessage,
@@ -698,11 +700,8 @@ function showError(operation, err) {
  * Each control reads from extension_settings[MODULE_NAME] on mount and writes
  * back on change, calling saveSettingsDebounced() to persist.
  *
- * @param {Object} ctrl - Getter/setter proxy for index.js module-level state:
- *   extractionRunning, compactionRunning, consolidationRunning, catchUpCancelled,
- *   selectedGroupCharacter.
- *   Also carries callbacks: clearAllInjections, onChatChanged,
- *   getSelectedCharacterName, getStableExtractionWindowWithFallback.
+ * @param {Object} ctrl - Callbacks from index.js: clearAllInjections,
+ *   onChatChanged, getStableExtractionWindowWithFallback.
  */
 export function bindSettingsUI(ctrl) {
   const s = extension_settings[MODULE_NAME];
@@ -722,7 +721,7 @@ export function bindSettingsUI(ctrl) {
   function isCatchUpRunning() {
     // activeCatchUp also covers a run whose chat was left and that is still
     // finishing its last model call.
-    if (ctrl.extractionRunning || ctrl.compactionRunning || activeCatchUp) {
+    if (state.extractionRunning || state.compactionRunning || activeCatchUp) {
       toastr.warning(
         'Cannot do this while Memorize Chat is running. Cancel it first.',
         'Smart Memory',
@@ -756,7 +755,7 @@ export function bindSettingsUI(ctrl) {
 
     if (windowMessages.length === 0) return;
 
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     const characterNames = (() => {
       if (!context.groupId) return characterName ? [characterName] : [];
       const group = context.groups?.find((g) => g.id === context.groupId);
@@ -846,7 +845,7 @@ export function bindSettingsUI(ctrl) {
       $('#sm_total_budget_value').text(total);
       applyTotalBudget(total, extension_settings[MODULE_NAME]);
       saveSettingsDebounced();
-      reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+      reinjectAfterBudgetChange(getSelectedCharacterName());
     });
 
   $('#sm_reset_budgets').on('click', function () {
@@ -875,7 +874,7 @@ export function bindSettingsUI(ctrl) {
     $('#sm_total_budget').val(total);
     $('#sm_total_budget_value').text(total);
     saveSettingsDebounced();
-    reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+    reinjectAfterBudgetChange(getSelectedCharacterName());
   });
 
   // Apply initial mode on load.
@@ -884,19 +883,19 @@ export function bindSettingsUI(ctrl) {
   // ---- Group chat character selector ----------------------------------
   $('#sm_group_char_select').on('change', async function () {
     const selection = $(this).val() || null;
-    ctrl.selectedGroupCharacter = selection;
-    updateLongTermUI(ctrl.selectedGroupCharacter);
-    updateRelationshipHistoryUI(ctrl.selectedGroupCharacter);
-    updateEpistemicUI(ctrl.selectedGroupCharacter);
+    state.selectedGroupCharacter = selection;
+    updateLongTermUI(state.selectedGroupCharacter);
+    updateRelationshipHistoryUI(state.selectedGroupCharacter);
+    updateEpistemicUI(state.selectedGroupCharacter);
     updateSessionUI();
     updateFreshStartUI(isFreshStart());
-    updateCanonUI(ctrl.selectedGroupCharacter);
-    updateProfilesUI(loadProfiles(ctrl.selectedGroupCharacter));
+    updateCanonUI(state.selectedGroupCharacter);
+    updateProfilesUI(loadProfiles(state.selectedGroupCharacter));
     // Re-inject the character-specific slots so updateTokenDisplay reads
     // the selected character's content rather than whoever responded last.
     // onGroupMemberDrafted will overwrite these again before the next Generate().
     await injectMemories(selection);
-    if (ctrl.selectedGroupCharacter !== selection) return;
+    if (state.selectedGroupCharacter !== selection) return;
     await injectSessionMemories();
     injectCanon(selection);
     injectProfiles(selection);
@@ -1454,7 +1453,7 @@ export function bindSettingsUI(ctrl) {
         setExtensionPrompt(PROMPT_KEY_CANON, '', extension_prompt_types.NONE, 0);
         updateTokenDisplay();
       } else {
-        injectCanon(ctrl.getSelectedCharacterName());
+        injectCanon(getSelectedCharacterName());
         updateTokenDisplay();
       }
     });
@@ -1466,7 +1465,7 @@ export function bindSettingsUI(ctrl) {
       extension_settings[MODULE_NAME].canon_inject_budget = val;
       $('#sm_canon_inject_budget_value').text(val);
       saveSettingsDebounced();
-      reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+      reinjectAfterBudgetChange(getSelectedCharacterName());
     });
   $('#sm_canon_inject_budget_value').text(s.canon_inject_budget);
 
@@ -1499,7 +1498,7 @@ export function bindSettingsUI(ctrl) {
 
   // Allow manual edits to the canon textarea to take effect immediately.
   $('#sm_canon_display').on('input', function () {
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     if (!characterName) return;
     const val = $(this).val().trim();
     if (val) {
@@ -1513,8 +1512,8 @@ export function bindSettingsUI(ctrl) {
 
   $('#sm_summarize_now').on('click', async function () {
     if (isCatchUpRunning()) return;
-    if (ctrl.compactionRunning) return;
-    ctrl.compactionRunning = true;
+    if (state.compactionRunning) return;
+    state.compactionRunning = true;
     setStatusMessage('Extracting short-term memories...');
     $(this).prop('disabled', true);
     try {
@@ -1531,13 +1530,13 @@ export function bindSettingsUI(ctrl) {
       setStatusMessage('');
     } finally {
       $(this).prop('disabled', false);
-      ctrl.compactionRunning = false;
+      state.compactionRunning = false;
     }
   });
 
   $('#sm_generate_canon').on('click', async function () {
     if (isCatchUpRunning()) return;
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     if (!characterName) {
       toastr.warning('No character loaded.', 'Smart Memory');
       return;
@@ -1634,7 +1633,7 @@ export function bindSettingsUI(ctrl) {
     .on('change', function () {
       extension_settings[MODULE_NAME].longterm_enabled = $(this).prop('checked');
       saveSettingsDebounced();
-      injectMemories(ctrl.getSelectedCharacterName()).catch(console.error);
+      injectMemories(getSelectedCharacterName()).catch(console.error);
     });
 
   $('#sm_longterm_extract_every')
@@ -1706,7 +1705,7 @@ export function bindSettingsUI(ctrl) {
       extension_settings[MODULE_NAME].longterm_inject_budget = v;
       $('#sm_longterm_inject_budget_value').text(v);
       saveSettingsDebounced();
-      reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+      reinjectAfterBudgetChange(getSelectedCharacterName());
     });
 
   // ---- Relationship history controls ------------------------------------
@@ -1715,7 +1714,7 @@ export function bindSettingsUI(ctrl) {
     .on('change', function () {
       extension_settings[MODULE_NAME].relationships_enabled = $(this).prop('checked');
       saveSettingsDebounced();
-      const characterName = ctrl.getSelectedCharacterName();
+      const characterName = getSelectedCharacterName();
       injectRelationshipHistory(characterName);
     });
 
@@ -1727,7 +1726,7 @@ export function bindSettingsUI(ctrl) {
       extension_settings[MODULE_NAME].relationships_inject_budget = v;
       $('#sm_relationships_inject_budget_value').text(v);
       saveSettingsDebounced();
-      reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+      reinjectAfterBudgetChange(getSelectedCharacterName());
     });
 
   $(`input[name="sm_relationships_position"][value="${s.relationships_position ?? 1}"]`).prop(
@@ -1766,7 +1765,7 @@ export function bindSettingsUI(ctrl) {
   });
 
   $('#sm_rel_save').on('click', function () {
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     if (!characterName) return;
 
     const subject = $('#sm_rel_subject').val().trim();
@@ -1812,7 +1811,7 @@ export function bindSettingsUI(ctrl) {
   });
 
   $('#sm_clear_relationships').on('click', async function () {
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     if (!characterName) return;
     if (
       !(await callGenericPopup(
@@ -1847,7 +1846,7 @@ export function bindSettingsUI(ctrl) {
       }
       extension_settings[MODULE_NAME].epistemic_enabled = enabling;
       saveSettingsDebounced();
-      const characterName = ctrl.getSelectedCharacterName();
+      const characterName = getSelectedCharacterName();
       injectEpistemicKnowledge(characterName, characterName);
     });
 
@@ -1873,7 +1872,7 @@ export function bindSettingsUI(ctrl) {
       extension_settings[MODULE_NAME].epistemic_inject_budget = v;
       $('#sm_epistemic_inject_budget_value').text(v);
       saveSettingsDebounced();
-      reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+      reinjectAfterBudgetChange(getSelectedCharacterName());
     });
 
   $(`input[name="sm_epistemic_position"][value="${s.epistemic_position ?? 1}"]`).prop(
@@ -1930,7 +1929,7 @@ export function bindSettingsUI(ctrl) {
       extension_settings[MODULE_NAME].state_ledger_inject_budget = v;
       $('#sm_state_ledger_inject_budget_value').text(v);
       saveSettingsDebounced();
-      reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+      reinjectAfterBudgetChange(getSelectedCharacterName());
     });
 
   $(`input[name="sm_state_ledger_position"][value="${s.state_ledger_position ?? 1}"]`).prop(
@@ -1976,7 +1975,7 @@ export function bindSettingsUI(ctrl) {
   });
 
   $('#sm_ep_save').on('click', function () {
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     if (!characterName) return;
 
     const type = $('#sm_ep_type').val();
@@ -2008,7 +2007,7 @@ export function bindSettingsUI(ctrl) {
   });
 
   $('#sm_epistemic_clear').on('click', async function () {
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     if (!characterName) return;
     if (
       !(await callGenericPopup(
@@ -2070,17 +2069,17 @@ export function bindSettingsUI(ctrl) {
       }
     }
 
-    await injectMemories(ctrl.getSelectedCharacterName());
+    await injectMemories(getSelectedCharacterName());
     await injectSessionMemories();
     updateSessionUI();
   });
 
   $('#sm_extract_now').on('click', async function () {
     if (isCatchUpRunning()) return;
-    if (ctrl.extractionRunning || ctrl.consolidationRunning) return;
-    const characterName = ctrl.getSelectedCharacterName();
+    if (state.extractionRunning || state.consolidationRunning) return;
+    const characterName = getSelectedCharacterName();
     if (!characterName) return;
-    ctrl.extractionRunning = true;
+    state.extractionRunning = true;
     $(this).prop('disabled', true);
     setStatusMessage(`Extracting memories for ${characterName}...`);
     try {
@@ -2101,13 +2100,13 @@ export function bindSettingsUI(ctrl) {
       setStatusMessage('');
     } finally {
       $(this).prop('disabled', false);
-      ctrl.extractionRunning = false;
+      state.extractionRunning = false;
     }
   });
 
   $('#sm_clear_memories').on('click', async function () {
     if (isCatchUpRunning()) return;
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     if (!characterName) return;
     if (!(await callGenericPopup(`Clear all memories for "${characterName}"?`, POPUP_TYPE.CONFIRM)))
       return;
@@ -2191,7 +2190,7 @@ export function bindSettingsUI(ctrl) {
       extension_settings[MODULE_NAME].session_inject_budget = v;
       $('#sm_session_inject_budget_value').text(v);
       saveSettingsDebounced();
-      reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+      reinjectAfterBudgetChange(getSelectedCharacterName());
     });
 
   $('#sm_extract_session_now').on('click', async function () {
@@ -2286,7 +2285,7 @@ export function bindSettingsUI(ctrl) {
       extension_settings[MODULE_NAME].scene_inject_budget = v;
       $('#sm_scene_inject_budget_value').text(v);
       saveSettingsDebounced();
-      reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+      reinjectAfterBudgetChange(getSelectedCharacterName());
     });
 
   $('#sm_extract_scenes_now').on('click', async function () {
@@ -2384,7 +2383,7 @@ export function bindSettingsUI(ctrl) {
       extension_settings[MODULE_NAME].arcs_inject_budget = v;
       $('#sm_arcs_inject_budget_value').text(v);
       saveSettingsDebounced();
-      reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+      reinjectAfterBudgetChange(getSelectedCharacterName());
     });
 
   $('#sm_extract_arcs_now').on('click', async function () {
@@ -2465,11 +2464,11 @@ export function bindSettingsUI(ctrl) {
   // from the configured context size at the time catch-up runs - see below.
 
   $('#sm_catch_up').on('click', async function () {
-    if (ctrl.extractionRunning || ctrl.compactionRunning || activeCatchUp) {
+    if (state.extractionRunning || state.compactionRunning || activeCatchUp) {
       toastr.warning('An extraction is already running.', 'Smart Memory', { timeOut: 3000 });
       return;
     }
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     if (!characterName) {
       toastr.warning('No character is active.', 'Smart Memory', { timeOut: 3000 });
       return;
@@ -2508,18 +2507,18 @@ export function bindSettingsUI(ctrl) {
     // from running concurrently, so consolidationRunning does not need a
     // separate check here - no other path can interleave with catch-up while
     // extractionRunning is set.
-    ctrl.extractionRunning = true;
-    ctrl.compactionRunning = true;
+    state.extractionRunning = true;
+    state.compactionRunning = true;
     // index.js sets this flag on every chat change or reload. From here on it
     // being true means the chat this run belongs to is no longer the open one.
-    ctrl.catchUpCancelled = false;
+    state.catchUpCancelled = false;
     const run = { chatId: getContext().chatId, cancelled: false, chatLeft: false };
     activeCatchUp = run;
     // Both checks latch: once true they stay true, so nothing that happens
     // later (the user returning to the chat, a flag being reset) revives a run.
     // chatLeft: the run must not touch chat data, injections or panels again.
     const chatLeft = () => {
-      if (ctrl.catchUpCancelled || getContext().chatId !== run.chatId) run.chatLeft = true;
+      if (state.catchUpCancelled || getContext().chatId !== run.chatId) run.chatLeft = true;
       return run.chatLeft;
     };
     // stopped: no further model calls or writes. Passed to the tier functions
@@ -2938,8 +2937,8 @@ export function bindSettingsUI(ctrl) {
       // they were already reset for the new chat, where a background pass may
       // be holding them now.
       if (!chatLeft()) {
-        ctrl.extractionRunning = false;
-        ctrl.compactionRunning = false;
+        state.extractionRunning = false;
+        state.compactionRunning = false;
       }
     }
   });
@@ -2964,7 +2963,7 @@ export function bindSettingsUI(ctrl) {
     )
       return;
 
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     const context = getContext();
     if (!context.chatMetadata) context.chatMetadata = {};
     if (!context.chatMetadata[META_KEY]) context.chatMetadata[META_KEY] = {};
@@ -3007,7 +3006,7 @@ export function bindSettingsUI(ctrl) {
   // ---- Fresh Start ----------------------------------------------------
   $('#sm_fresh_start_button').on('click', async function () {
     if (isCatchUpRunning()) return;
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     const nameLabel = characterName ? `"${characterName}"` : 'this character';
     if (
       !(await callGenericPopup(
@@ -3239,7 +3238,7 @@ export function bindSettingsUI(ctrl) {
         setExtensionPrompt(PROMPT_KEY_PROFILES, '', extension_prompt_types.NONE, 0);
         updateTokenDisplay();
       } else {
-        injectProfiles(ctrl.getSelectedCharacterName());
+        injectProfiles(getSelectedCharacterName());
       }
     });
 
@@ -3268,7 +3267,7 @@ export function bindSettingsUI(ctrl) {
     });
 
   $('#sm_profiles_regenerate').on('click', async function () {
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     if (!characterName) {
       toastr.warning('No active character - profiles need a character.', 'Smart Memory', {
         timeOut: 3000,
@@ -3304,7 +3303,7 @@ export function bindSettingsUI(ctrl) {
       extension_settings[MODULE_NAME].profiles_inject_budget = val;
       $profilesBudgetVal.text(val + ' tokens');
       saveSettingsDebounced();
-      reinjectAfterBudgetChange(ctrl.getSelectedCharacterName());
+      reinjectAfterBudgetChange(getSelectedCharacterName());
     });
   $profilesBudgetVal.text((s.profiles_inject_budget ?? 400) + ' tokens');
 
@@ -3313,7 +3312,7 @@ export function bindSettingsUI(ctrl) {
   $('input[name="sm_profiles_position"]').on('change', function () {
     extension_settings[MODULE_NAME].profiles_position = parseInt($(this).val(), 10);
     saveSettingsDebounced();
-    injectProfiles(ctrl.getSelectedCharacterName());
+    injectProfiles(getSelectedCharacterName());
   });
 
   $('#sm_profiles_depth')
@@ -3321,7 +3320,7 @@ export function bindSettingsUI(ctrl) {
     .on('input', function () {
       extension_settings[MODULE_NAME].profiles_depth = parseInt($(this).val(), 10);
       saveSettingsDebounced();
-      injectProfiles(ctrl.getSelectedCharacterName());
+      injectProfiles(getSelectedCharacterName());
     });
 
   $('#sm_profiles_role')
@@ -3329,14 +3328,14 @@ export function bindSettingsUI(ctrl) {
     .on('change', function () {
       extension_settings[MODULE_NAME].profiles_role = parseInt($(this).val(), 10);
       saveSettingsDebounced();
-      injectProfiles(ctrl.getSelectedCharacterName());
+      injectProfiles(getSelectedCharacterName());
     });
 
-  updateProfilesUI(loadProfiles(ctrl.getSelectedCharacterName()));
+  updateProfilesUI(loadProfiles(getSelectedCharacterName()));
 
   // ---- Entity graph -------------------------------------------------------
   $('#sm_open_graph_btn').on('click', () => {
-    showMemoryGraph(ctrl.getSelectedCharacterName());
+    showMemoryGraph(getSelectedCharacterName());
   });
 
   // ---- Continuity checker ---------------------------------------------
@@ -3375,7 +3374,7 @@ export function bindSettingsUI(ctrl) {
     .on('change', function () {
       extension_settings[MODULE_NAME].auto_tune_budgets = $(this).prop('checked');
       saveSettingsDebounced();
-      if ($(this).prop('checked')) autoTuneBudgets(ctrl.getSelectedCharacterName());
+      if ($(this).prop('checked')) autoTuneBudgets(getSelectedCharacterName());
     });
 
   // Hides per-tier injection position/depth/role blocks when either unified
@@ -3411,7 +3410,7 @@ export function bindSettingsUI(ctrl) {
       } else {
         // Restore individual slots from stored data so the normal path
         // resumes immediately without waiting for the next generation.
-        const characterName = ctrl.getSelectedCharacterName();
+        const characterName = getSelectedCharacterName();
         clearUnifiedSlot();
         const summary = loadAndInjectSummary();
         updateShortTermUI(summary);
@@ -3471,7 +3470,7 @@ export function bindSettingsUI(ctrl) {
   applyInjectionOverrideUI();
 
   $('#sm_check_continuity').on('click', async function () {
-    const characterName = ctrl.getSelectedCharacterName();
+    const characterName = getSelectedCharacterName();
     $(this).prop('disabled', true);
     setStatusMessage('Checking continuity...');
     $('#sm_continuity_result').hide().empty();

@@ -139,6 +139,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   injection code run under `npm test` with a scripted model. Nothing
   changes for users. It guards the fixes in this release and the
   restructuring that follows.
+- **Internal restructuring.** The flags and counters the per-turn
+  pipeline shares (what is running, when a pass is due, which group member
+  the panel shows) live in their own module, `pipeline-state.js`, instead
+  of being handed from `index.js` to the settings panel through a proxy
+  object. Nothing changes for users.
 - **Trigger keywords are requested for several memories in one call.**
   With model-suggested triggers on (Profile B, or the option under
   Long-term memory), every new memory used to cost its own model call. A

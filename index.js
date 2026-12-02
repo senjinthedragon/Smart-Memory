@@ -131,6 +131,12 @@ import {
 } from './graph-migration.js';
 import { generateProfiles, injectProfiles, loadProfiles } from './profiles.js';
 import { classifyTurn, setPassTurnType } from './memory-utils.js';
+import {
+  state,
+  CHAT_SWITCHED,
+  chatSwitchGuard,
+  getCurrentCharacterName,
+} from './pipeline-state.js';
 import { clearUnifiedSlot, maybeInjectUnified } from './unified-inject.js';
 import { registerSmartMemoryMacros } from './macros.js';
 import { smLog } from './logging.js';
@@ -171,29 +177,6 @@ import { clearTierTrimStats, resetTrimToastFlag, markChatLoadComplete } from './
 
 // ---- Module-level state -------------------------------------------------
 
-// Set to true by GENERATION_STARTED (type='normal' only) and cleared by MESSAGE_RECEIVED.
-// Used instead of ST's is_send_press to guard onCharacterMessageRendered
-// against intermediate streaming renders. is_send_press is still true when
-// CHARACTER_MESSAGE_RENDERED fires in non-streaming mode, which would cause
-// extraction to be silently skipped. MESSAGE_RECEIVED always fires before
-// CHARACTER_MESSAGE_RENDERED in both streaming and non-streaming paths.
-// Quiet generations (background calls from other extensions) are intentionally
-// excluded - setting the flag for them causes extraction to be skipped when
-// another extension fires a quiet generation between MESSAGE_RECEIVED and
-// CHARACTER_MESSAGE_RENDERED.
-let generationInProgress = false;
-
-// Guards prevent re-entrant model calls if ST fires events faster than
-// the previous async job completes.
-let messagesSinceLastExtraction = 0;
-// Tracks messages since the last profile generation (extraction-pass or scheduled).
-// Reset to 0 whenever profiles are regenerated so the two triggers don't stack.
-let messagesSinceLastProfileRegen = 0;
-let compactionRunning = false;
-let extractionRunning = false;
-let consolidationRunning = false;
-// Guards the Profile B auto-continuity check so at most one runs at a time.
-let continuityCheckRunning = false;
 // Guards recap generation so a slow model call cannot produce a second toast
 // if onChatChangedImpl fires again before updateLastActive() has run.
 // Holds a reference to the chatMetadata object for the chat whose recap is
@@ -225,23 +208,6 @@ let activeRecapHandle = null;
 // would wipe a just-displayed recap seconds after it appears whenever a second
 // event fires for the SAME chat, not just on an actual chat switch.
 let recapOverlayChatMeta = null;
-
-// Set to true by the Cancel button to abort an in-progress catch-up loop.
-let catchUpCancelled = false;
-
-// Tracks which character names have responded in the current group chat round.
-// Populated by onCharacterMessageRendered when context.groupId is set, cleared
-// by onGroupWrapperStarted at the top of each new round.
-let respondedThisRound = new Set();
-
-// True once loadAndInjectRepair() has been called for the first character in a
-// group round. Prevents the one-shot repair note from being re-injected for
-// every subsequent character in the same round.
-let repairInjectedThisRound = false;
-
-// Last observed chat length, used to distinguish new messages from swipes.
-// CHARACTER_MESSAGE_RENDERED fires on both; swipes do not grow the chat array.
-let lastKnownChatLength = 0;
 
 // ---- Activity indicator helpers -----------------------------------------
 
@@ -370,34 +336,6 @@ function getSettings() {
   return extension_settings[MODULE_NAME];
 }
 
-/** Returns the active character name, or null if no character is loaded. */
-function getCurrentCharacterName() {
-  const context = getContext();
-  return context.name2 || context.characterName || null;
-}
-
-// Tracks which group member the settings panel is currently showing.
-// Only meaningful when context.groupId is set. Null means "no selection yet"
-// which falls back to context.name2 in getSelectedCharacterName.
-let selectedGroupCharacter = null;
-
-/**
- * Returns the character name the settings panel should operate on.
- * In group chats this is the explicitly-selected group member; in 1:1 chats
- * it falls through to the standard active-character lookup.
- *
- * @returns {string|null}
- */
-function getSelectedCharacterName() {
-  if (getContext().groupId) {
-    // selectedGroupCharacter is briefly null during chat transitions (reset at
-    // the start of onChatChangedImpl, set again after updateGroupCharSelector).
-    // Fall back to the DOM selector value so buttons still work during that window.
-    return selectedGroupCharacter || $('#sm_group_char_select').val() || null;
-  }
-  return getCurrentCharacterName();
-}
-
 /**
  * Clears all active injection slots. Called when the master toggle is turned
  * off so that no Smart Memory content lingers in the current prompt.
@@ -460,7 +398,7 @@ async function onCharacterMessageRendered(messageId, type) {
   // Skip intermediate streaming renders - MESSAGE_RECEIVED clears this flag
   // before the final CHARACTER_MESSAGE_RENDERED fires in both streaming and
   // non-streaming paths, so extraction only runs once per completed message.
-  if (generationInProgress) return;
+  if (state.generationInProgress) return;
 
   const settings = getSettings();
   if (!settings.enabled) return;
@@ -481,8 +419,8 @@ async function onCharacterMessageRendered(messageId, type) {
   // to the length comparison. A swipe replaces the last message in-place without
   // growing the chat array, so a non-growing length means skip.
   const currentLength = context.chat.length;
-  const isSwipe = currentLength <= lastKnownChatLength;
-  lastKnownChatLength = currentLength;
+  const isSwipe = currentLength <= state.lastKnownChatLength;
+  state.lastKnownChatLength = currentLength;
   if (isSwipe) {
     updateLastActive().catch(console.error);
     return;
@@ -494,7 +432,7 @@ async function onCharacterMessageRendered(messageId, type) {
   // generates, so there is nothing further to do here.
   if (context.groupId) {
     const name = getCurrentCharacterName();
-    if (name) respondedThisRound.add(name);
+    if (name) state.respondedThisRound.add(name);
 
     updateLastActive().catch(console.error);
     return;
@@ -504,8 +442,7 @@ async function onCharacterMessageRendered(messageId, type) {
 
   // Capture the current chat generation so we can abort before any write if
   // the user switches chats while a model call is in progress.
-  const capturedGen = chatLoadId;
-  const chatChanged = () => chatLoadId !== capturedGen;
+  const chatChanged = chatSwitchGuard();
 
   const lastMsg = context.chat
     .slice()
@@ -551,11 +488,11 @@ async function onCharacterMessageRendered(messageId, type) {
       // past the ghosted window; the discard path then has nothing to roll back.
       if (
         settings.compaction_enabled &&
-        !compactionRunning &&
-        !extractionRunning &&
+        !state.compactionRunning &&
+        !state.extractionRunning &&
         !isFreshStart()
       ) {
-        compactionRunning = true;
+        state.compactionRunning = true;
         try {
           const needed = await shouldCompact();
           if (needed) {
@@ -583,7 +520,7 @@ async function onCharacterMessageRendered(messageId, type) {
         } catch (err) {
           console.error('[SmartMemory] Compaction error:', err);
         } finally {
-          compactionRunning = false;
+          state.compactionRunning = false;
         }
       }
 
@@ -595,7 +532,7 @@ async function onCharacterMessageRendered(messageId, type) {
       // are often written by the user and not echoed by the AI.
       // Gated by !isFreshStart() so no scene summaries are written during read-only.
       const sceneCheckText = [lastUserMsgText, lastMsgText].filter(Boolean).join('\n');
-      if (settings.scene_enabled && sceneCheckText && !isFreshStart() && !extractionRunning) {
+      if (settings.scene_enabled && sceneCheckText && !isFreshStart() && !state.extractionRunning) {
         try {
           // The scene that ends if this exchange opens a new one: everything
           // from the stored scene start up to the exchange.
@@ -626,20 +563,20 @@ async function onCharacterMessageRendered(messageId, type) {
       // Step 3: batched extraction every N messages.
       // extractEvery uses the smaller of the two intervals so neither tier
       // falls behind if one is configured more frequently than the other.
-      if (!extractionRunning) {
-        messagesSinceLastExtraction++;
-        messagesSinceLastProfileRegen++;
+      if (!state.extractionRunning) {
+        state.messagesSinceLastExtraction++;
+        state.messagesSinceLastProfileRegen++;
         const extractEvery = Math.min(
           settings.session_extract_every ?? 3,
           settings.longterm_extract_every ?? 3,
         );
 
         smLog(
-          `[SmartMemory] Solo counter: ${messagesSinceLastExtraction}/${extractEvery} (extractionRunning=${extractionRunning})`,
+          `[SmartMemory] Solo counter: ${state.messagesSinceLastExtraction}/${extractEvery} (extractionRunning=${state.extractionRunning})`,
         );
 
-        if (messagesSinceLastExtraction >= extractEvery) {
-          extractionRunning = true;
+        if (state.messagesSinceLastExtraction >= extractEvery) {
+          state.extractionRunning = true;
           const passStart = getMemoryCallTotals();
           smLog(`[SmartMemory] Solo extraction starting at ${new Date().toISOString()}`);
 
@@ -698,12 +635,12 @@ async function onCharacterMessageRendered(messageId, type) {
           // message should retry immediately rather than waiting another extractEvery
           // cycle.
           if (longtermWindow.length === 0 && sessionWindow.length === 0) {
-            extractionRunning = false;
+            state.extractionRunning = false;
             return;
           }
 
           // Only reset the counter once we know extraction will actually proceed.
-          messagesSinceLastExtraction = 0;
+          state.messagesSinceLastExtraction = 0;
 
           setStatusMessage(`Extracting memories for ${characterName}...`);
 
@@ -741,12 +678,12 @@ async function onCharacterMessageRendered(messageId, type) {
                 },
               );
               // Run session consolidation after extraction - fires per-type when threshold is reached.
-              if (!consolidationRunning) {
-                consolidationRunning = true;
+              if (!state.consolidationRunning) {
+                state.consolidationRunning = true;
                 await consolidateSessionMemories(false, chatChanged).catch((err) => {
                   console.error('[SmartMemory] Session consolidation error:', err);
                 });
-                consolidationRunning = false;
+                state.consolidationRunning = false;
               }
               if (shouldRefreshInjections) await injectSessionMemories(true);
               updateSessionUI();
@@ -782,13 +719,13 @@ async function onCharacterMessageRendered(messageId, type) {
                 return 0;
               });
               // Run consolidation after extraction if new memories were added.
-              if (count > 0 && settings.consolidation_enabled && !consolidationRunning) {
-                consolidationRunning = true;
+              if (count > 0 && settings.consolidation_enabled && !state.consolidationRunning) {
+                state.consolidationRunning = true;
                 const removed = await consolidateMemories(characterName).catch((err) => {
                   console.error('[SmartMemory] Consolidation error:', err);
                   return 0;
                 });
-                consolidationRunning = false;
+                state.consolidationRunning = false;
                 if (removed > 0) {
                   setStatusMessage(
                     `Consolidated ${removed} redundant memories for ${characterName}.`,
@@ -860,7 +797,7 @@ async function onCharacterMessageRendered(messageId, type) {
                 })
                 .catch((err) => console.error('[SmartMemory] Profile generation error:', err));
               // Reset the scheduled-regen counter since we just regenerated.
-              messagesSinceLastProfileRegen = 0;
+              state.messagesSinceLastProfileRegen = 0;
             }
 
             // Profile B only: auto-regenerate canon when a new arc resolved this
@@ -916,7 +853,7 @@ async function onCharacterMessageRendered(messageId, type) {
             // injections use the budgets exactly as configured.
             setPassTurnType(null);
             saveSettingsDebounced();
-            extractionRunning = false;
+            state.extractionRunning = false;
           }
         }
       }
@@ -932,9 +869,9 @@ async function onCharacterMessageRendered(messageId, type) {
         getHardwareProfile() === 'b' &&
         characterName &&
         !isFreshStart() &&
-        messagesSinceLastProfileRegen >= settings.profiles_regen_every
+        state.messagesSinceLastProfileRegen >= settings.profiles_regen_every
       ) {
-        messagesSinceLastProfileRegen = 0;
+        state.messagesSinceLastProfileRegen = 0;
         const schedProfileHandle = startActivityLoader(settings, 'Updating profiles...');
         generateProfiles(characterName, chatChanged)
           .then((profiles) => {
@@ -962,9 +899,9 @@ async function onCharacterMessageRendered(messageId, type) {
       if (
         getHardwareProfile() === 'b' &&
         settings.continuity_auto_check &&
-        !continuityCheckRunning
+        !state.continuityCheckRunning
       ) {
-        continuityCheckRunning = true;
+        state.continuityCheckRunning = true;
         const continuityHandle = startActivityLoader(settings, 'Checking continuity...');
         checkContinuity(characterName)
           .then(async (contradictions) => {
@@ -1017,7 +954,7 @@ async function onCharacterMessageRendered(messageId, type) {
           })
           .finally(() => {
             stopActivityLoader(continuityHandle);
-            continuityCheckRunning = false;
+            state.continuityCheckRunning = false;
           });
       }
 
@@ -1032,15 +969,6 @@ async function onCharacterMessageRendered(messageId, type) {
 // into one deferred run ensures the context is stable before we act on it.
 let chatChangedTimer = null;
 
-// Incremented each time onChatChangedImpl starts. Async callbacks (recap, extraction)
-// capture this value and bail out if it has changed by the time they resolve - prevents
-// a slow operation from a previous chat writing into a different chat's metadata.
-let chatLoadId = 0;
-
-// Sentinel thrown inside the extraction try/finally when a chat switch is detected
-// mid-extraction. Caught separately from real errors so it is not logged as a failure.
-const CHAT_SWITCHED = Symbol('chat-switched');
-
 function onChatChanged() {
   clearTimeout(chatChangedTimer);
   chatChangedTimer = setTimeout(() => onChatChangedImpl().catch(console.error), 100);
@@ -1052,7 +980,7 @@ function onChatChanged() {
  * an away recap if the user has been gone longer than the configured threshold.
  */
 async function onChatChangedImpl() {
-  ++chatLoadId;
+  ++state.chatLoadId;
   // A pass still running for the previous chat must not shift the budgets of
   // the injections made for this one.
   setPassTurnType(null);
@@ -1072,24 +1000,24 @@ async function onChatChangedImpl() {
     recapOverlayChatMeta = null;
   }
 
-  messagesSinceLastExtraction = 0;
-  messagesSinceLastProfileRegen = 0;
-  compactionRunning = false;
-  extractionRunning = false;
-  continuityCheckRunning = false;
+  state.messagesSinceLastExtraction = 0;
+  state.messagesSinceLastProfileRegen = 0;
+  state.compactionRunning = false;
+  state.extractionRunning = false;
+  state.continuityCheckRunning = false;
   recapSuppressed = false;
-  catchUpCancelled = true;
+  state.catchUpCancelled = true;
   stopActivityLoader(activeRecapHandle);
   activeRecapHandle = null;
-  respondedThisRound = new Set();
-  selectedGroupCharacter = null;
+  state.respondedThisRound = new Set();
+  state.selectedGroupCharacter = null;
   setContinuityBadge(null);
   setStatusMessage('');
   // Initialise to the current chat length so the first CHARACTER_MESSAGE_RENDERED
   // after a chat load is not mistaken for a new message when the user swipes
   // immediately without generating anything first. A swipe does not grow the
   // chat array, so currentLength <= lastKnownChatLength correctly identifies it.
-  lastKnownChatLength = getContext().chat?.length ?? 0;
+  state.lastKnownChatLength = getContext().chat?.length ?? 0;
   clearEmbeddingCache();
   clearUnifiedSlot();
 
@@ -1128,27 +1056,27 @@ async function onChatChangedImpl() {
     // Migrate the selected character's data container before any reads so that
     // confidence/decay fields and other v2+ additions are present. Other members
     // are migrated lazily on their first onGroupMemberDrafted.
-    if (selectedGroupCharacter) ensureCharacterMigrated(selectedGroupCharacter);
-    await injectMemories(selectedGroupCharacter);
-    injectRelationshipHistory(selectedGroupCharacter);
-    loadAndInjectEpistemicKnowledge(selectedGroupCharacter, selectedGroupCharacter);
+    if (state.selectedGroupCharacter) ensureCharacterMigrated(state.selectedGroupCharacter);
+    await injectMemories(state.selectedGroupCharacter);
+    injectRelationshipHistory(state.selectedGroupCharacter);
+    loadAndInjectEpistemicKnowledge(state.selectedGroupCharacter, state.selectedGroupCharacter);
     loadAndInjectStateLedger();
     await injectSessionMemories();
-    injectCanon(selectedGroupCharacter);
-    injectProfiles(selectedGroupCharacter);
+    injectCanon(state.selectedGroupCharacter);
+    injectProfiles(state.selectedGroupCharacter);
     loadAndInjectRepair();
-    updateLongTermUI(selectedGroupCharacter);
-    updateRelationshipHistoryUI(selectedGroupCharacter);
-    updateEpistemicUI(selectedGroupCharacter);
+    updateLongTermUI(state.selectedGroupCharacter);
+    updateRelationshipHistoryUI(state.selectedGroupCharacter);
+    updateEpistemicUI(state.selectedGroupCharacter);
     updateSessionUI();
     updateFreshStartUI(isFreshStart());
-    updateCanonUI(selectedGroupCharacter);
-    updateProfilesUI(loadProfiles(selectedGroupCharacter));
-    updateEntityPanel(selectedGroupCharacter);
+    updateCanonUI(state.selectedGroupCharacter);
+    updateProfilesUI(loadProfiles(state.selectedGroupCharacter));
+    updateEntityPanel(state.selectedGroupCharacter);
 
     maybeInjectUnified();
     updateTokenDisplay();
-    autoTuneBudgets(selectedGroupCharacter);
+    autoTuneBudgets(state.selectedGroupCharacter);
     // Mark load complete so the trim toast can fire on the next injection cycle,
     // not immediately on load before the user has done anything.
     markChatLoadComplete();
@@ -1326,11 +1254,11 @@ function updateGroupCharSelector() {
 
   // Preserve the current selection if the character is still in the group;
   // otherwise default to the first member.
-  if (selectedGroupCharacter && members.includes(selectedGroupCharacter)) {
-    $select.val(selectedGroupCharacter);
+  if (state.selectedGroupCharacter && members.includes(state.selectedGroupCharacter)) {
+    $select.val(state.selectedGroupCharacter);
   } else {
-    selectedGroupCharacter = members[0];
-    $select.val(selectedGroupCharacter);
+    state.selectedGroupCharacter = members[0];
+    $select.val(state.selectedGroupCharacter);
   }
 }
 
@@ -1347,8 +1275,8 @@ function onGroupWrapperStarted({ type } = {}) {
   // are not real user turns. Clearing the set here would erase the responders from the
   // preceding real round before onGroupWrapperFinished can loop over them.
   if (type === 'quiet') return;
-  respondedThisRound = new Set();
-  repairInjectedThisRound = false;
+  state.respondedThisRound = new Set();
+  state.repairInjectedThisRound = false;
 }
 
 /**
@@ -1396,9 +1324,9 @@ async function onGroupMemberDrafted(chId) {
   injectProfiles(characterName);
   // Repair is one-shot - only the first character in a round gets it.
   // Subsequent characters call clearRepair() so the slot doesn't carry over.
-  if (!repairInjectedThisRound) {
+  if (!state.repairInjectedThisRound) {
     loadAndInjectRepair();
-    repairInjectedThisRound = true;
+    state.repairInjectedThisRound = true;
   } else {
     clearRepair();
   }
@@ -1428,7 +1356,7 @@ async function onGroupWrapperFinished({ type } = {}) {
   // every swipe or /continue increments the extraction counter. The content will
   // be captured correctly once the user sends a real message and extraction fires.
   if (type === 'swipe' || type === 'continue') return;
-  if (generationInProgress) return;
+  if (state.generationInProgress) return;
   const settings = getSettings();
   if (!settings.enabled) return;
   const context = getContext();
@@ -1436,13 +1364,12 @@ async function onGroupWrapperFinished({ type } = {}) {
 
   // Capture the current chat generation so we can abort before any write if
   // the user switches chats while a model call is in progress.
-  const capturedGen = chatLoadId;
-  const chatChanged = () => chatLoadId !== capturedGen;
+  const chatChanged = chatSwitchGuard();
 
   // Snapshot before any await - onGroupWrapperStarted resets respondedThisRound
   // for the next round and can fire while this function is mid-await if the user
   // sends a new message quickly. Everything below uses the snapshot.
-  const roundResponders = new Set(respondedThisRound);
+  const roundResponders = new Set(state.respondedThisRound);
 
   // Build scene check text from the end of the completed round.
   const lastMsg = context.chat
@@ -1473,11 +1400,11 @@ async function onGroupWrapperFinished({ type } = {}) {
       // Gated by !isFreshStart() and !extractionRunning matching the solo path.
       if (
         settings.compaction_enabled &&
-        !compactionRunning &&
-        !extractionRunning &&
+        !state.compactionRunning &&
+        !state.extractionRunning &&
         !isFreshStart()
       ) {
-        compactionRunning = true;
+        state.compactionRunning = true;
         try {
           const needed = await shouldCompact();
           if (needed) {
@@ -1502,14 +1429,14 @@ async function onGroupWrapperFinished({ type } = {}) {
         } catch (err) {
           console.error('[SmartMemory] Compaction error:', err);
         } finally {
-          compactionRunning = false;
+          state.compactionRunning = false;
         }
       }
 
       // Step 2: scene break detection - once for the round using accumulated buffer.
       // Gated by !isFreshStart() and !extractionRunning matching the solo path.
       const sceneCheckText = [lastUserMsgText, lastMsgText].filter(Boolean).join('\n');
-      if (settings.scene_enabled && sceneCheckText && !isFreshStart() && !extractionRunning) {
+      if (settings.scene_enabled && sceneCheckText && !isFreshStart() && !state.extractionRunning) {
         try {
           // The scene that ends if this round opens a new one: everything
           // from the stored scene start up to the round.
@@ -1529,7 +1456,7 @@ async function onGroupWrapperFinished({ type } = {}) {
             updateTokenDisplay();
             if (isEpistemicEnabled()) {
               // Store under the selected character; fall back to first responder this round.
-              const epistemicChar = selectedGroupCharacter || [...roundResponders][0] || null;
+              const epistemicChar = state.selectedGroupCharacter || [...roundResponders][0] || null;
               if (epistemicChar) {
                 await extractEpistemicKnowledge(endedScene, epistemicChar);
                 injectEpistemicKnowledge(epistemicChar, epistemicChar, true, true);
@@ -1544,9 +1471,9 @@ async function onGroupWrapperFinished({ type } = {}) {
 
       // Step 3: batched extraction - counter increments once per round, not per
       // character response, so extractEvery=3 means every 3 user turns as intended.
-      if (!extractionRunning) {
-        messagesSinceLastExtraction++;
-        messagesSinceLastProfileRegen++;
+      if (!state.extractionRunning) {
+        state.messagesSinceLastExtraction++;
+        state.messagesSinceLastProfileRegen++;
 
         const extractEvery = Math.min(
           settings.session_extract_every ?? 3,
@@ -1554,11 +1481,11 @@ async function onGroupWrapperFinished({ type } = {}) {
         );
 
         smLog(
-          `[SmartMemory] Group counter: ${messagesSinceLastExtraction}/${extractEvery} (extractionRunning=${extractionRunning})`,
+          `[SmartMemory] Group counter: ${state.messagesSinceLastExtraction}/${extractEvery} (extractionRunning=${state.extractionRunning})`,
         );
 
-        if (messagesSinceLastExtraction >= extractEvery) {
-          extractionRunning = true;
+        if (state.messagesSinceLastExtraction >= extractEvery) {
+          state.extractionRunning = true;
           const passStart = getMemoryCallTotals();
           smLog(`[SmartMemory] Group extraction starting at ${new Date().toISOString()}`);
 
@@ -1600,9 +1527,9 @@ async function onGroupWrapperFinished({ type } = {}) {
               : context.chat.length;
 
           if (longtermWindow.length === 0 && sessionWindow.length === 0) {
-            extractionRunning = false;
+            state.extractionRunning = false;
           } else {
-            messagesSinceLastExtraction = 0;
+            state.messagesSinceLastExtraction = 0;
             setStatusMessage('Extracting memories...');
 
             const activityHandle = startActivityLoader(settings, 'Extracting memories...');
@@ -1628,12 +1555,12 @@ async function onGroupWrapperFinished({ type } = {}) {
                     return 0;
                   },
                 );
-                if (!consolidationRunning) {
-                  consolidationRunning = true;
+                if (!state.consolidationRunning) {
+                  state.consolidationRunning = true;
                   await consolidateSessionMemories(false, chatChanged).catch((err) => {
                     console.error('[SmartMemory] Session consolidation error:', err);
                   });
-                  consolidationRunning = false;
+                  state.consolidationRunning = false;
                 }
                 if (shouldRefreshInjectionsGroup) await injectSessionMemories(true);
                 updateSessionUI();
@@ -1676,13 +1603,13 @@ async function onGroupWrapperFinished({ type } = {}) {
                     console.error('[SmartMemory] Long-term extraction error:', err);
                     return 0;
                   });
-                  if (count > 0 && settings.consolidation_enabled && !consolidationRunning) {
-                    consolidationRunning = true;
+                  if (count > 0 && settings.consolidation_enabled && !state.consolidationRunning) {
+                    state.consolidationRunning = true;
                     const removed = await consolidateMemories(characterName).catch((err) => {
                       console.error('[SmartMemory] Consolidation error:', err);
                       return 0;
                     });
-                    consolidationRunning = false;
+                    state.consolidationRunning = false;
                     if (removed > 0) {
                       setStatusMessage(
                         `Consolidated ${removed} redundant memories for ${characterName}.`,
@@ -1704,11 +1631,12 @@ async function onGroupWrapperFinished({ type } = {}) {
                         // Only update the UI panel if this is the character currently
                         // shown in the selector - other characters' profiles are stored
                         // but the display follows the selector.
-                        if (characterName === selectedGroupCharacter) updateProfilesUI(profiles);
+                        if (characterName === state.selectedGroupCharacter)
+                          updateProfilesUI(profiles);
                       }
                     })
                     .catch((err) => console.error('[SmartMemory] Profile generation error:', err));
-                  messagesSinceLastProfileRegen = 0;
+                  state.messagesSinceLastProfileRegen = 0;
                 }
               }
 
@@ -1785,8 +1713,8 @@ async function onGroupWrapperFinished({ type } = {}) {
               // Refresh the settings panel for whichever character the selector
               // is showing so new memories appear without the user having to
               // manually switch selection.
-              updateLongTermUI(selectedGroupCharacter);
-              updateRelationshipHistoryUI(selectedGroupCharacter);
+              updateLongTermUI(state.selectedGroupCharacter);
+              updateRelationshipHistoryUI(state.selectedGroupCharacter);
               updateSessionUI();
 
               const passCost = describePassCost(passStart);
@@ -1796,7 +1724,7 @@ async function onGroupWrapperFinished({ type } = {}) {
                   ? `${total} item${total === 1 ? '' : 's'} stored${passCost ? ` (${passCost})` : ''}.`
                   : '',
               );
-              autoTuneBudgets(selectedGroupCharacter);
+              autoTuneBudgets(state.selectedGroupCharacter);
 
               const metaAfterGroup = context.chatMetadata?.[META_KEY];
               if (metaAfterGroup) {
@@ -1817,7 +1745,7 @@ async function onGroupWrapperFinished({ type } = {}) {
               stopActivityLoader(activityHandle);
               setPassTurnType(null);
               saveSettingsDebounced();
-              extractionRunning = false;
+              state.extractionRunning = false;
             }
           }
         }
@@ -1833,9 +1761,9 @@ async function onGroupWrapperFinished({ type } = {}) {
         (settings.profiles_regen_every ?? 0) > 0 &&
         getHardwareProfile() === 'b' &&
         !isFreshStart() &&
-        messagesSinceLastProfileRegen >= settings.profiles_regen_every
+        state.messagesSinceLastProfileRegen >= settings.profiles_regen_every
       ) {
-        messagesSinceLastProfileRegen = 0;
+        state.messagesSinceLastProfileRegen = 0;
         for (const characterName of roundResponders) {
           const schedProfileHandle = startActivityLoader(settings, 'Updating profiles...');
           generateProfiles(characterName, chatChanged)
@@ -1843,7 +1771,7 @@ async function onGroupWrapperFinished({ type } = {}) {
               stopActivityLoader(schedProfileHandle);
               if (profiles) {
                 injectProfiles(characterName);
-                if (characterName === selectedGroupCharacter) updateProfilesUI(profiles);
+                if (characterName === state.selectedGroupCharacter) updateProfilesUI(profiles);
               }
             })
             .catch((err) => {
@@ -1864,9 +1792,9 @@ async function onGroupWrapperFinished({ type } = {}) {
         getHardwareProfile() === 'b' &&
         settings.continuity_auto_check &&
         lastResponder &&
-        !continuityCheckRunning
+        !state.continuityCheckRunning
       ) {
-        continuityCheckRunning = true;
+        state.continuityCheckRunning = true;
         const continuityHandle = startActivityLoader(settings, 'Checking continuity...');
         checkContinuity(lastResponder)
           .then(async (contradictions) => {
@@ -1881,7 +1809,7 @@ async function onGroupWrapperFinished({ type } = {}) {
           })
           .finally(() => {
             stopActivityLoader(continuityHandle);
-            continuityCheckRunning = false;
+            state.continuityCheckRunning = false;
           });
       }
 
@@ -1889,12 +1817,12 @@ async function onGroupWrapperFinished({ type } = {}) {
       // swaps slots to each generating character in turn; after the round ends the
       // last responder's data is still in the slots. Re-inject for the selector choice
       // so the token display reflects what the panel is showing, not who generated last.
-      if (selectedGroupCharacter) {
-        await injectMemories(selectedGroupCharacter);
-        injectRelationshipHistory(selectedGroupCharacter);
-        injectEpistemicKnowledge(selectedGroupCharacter, selectedGroupCharacter);
-        injectCanon(selectedGroupCharacter);
-        injectProfiles(selectedGroupCharacter);
+      if (state.selectedGroupCharacter) {
+        await injectMemories(state.selectedGroupCharacter);
+        injectRelationshipHistory(state.selectedGroupCharacter);
+        injectEpistemicKnowledge(state.selectedGroupCharacter, state.selectedGroupCharacter);
+        injectCanon(state.selectedGroupCharacter);
+        injectProfiles(state.selectedGroupCharacter);
         maybeInjectUnified();
         updateTokenDisplay();
       }
@@ -1936,39 +1864,8 @@ jQuery(async function () {
   $('#extensions_settings').append(html);
 
   bindSettingsUI({
-    get extractionRunning() {
-      return extractionRunning;
-    },
-    set extractionRunning(v) {
-      extractionRunning = v;
-    },
-    get compactionRunning() {
-      return compactionRunning;
-    },
-    set compactionRunning(v) {
-      compactionRunning = v;
-    },
-    get consolidationRunning() {
-      return consolidationRunning;
-    },
-    set consolidationRunning(v) {
-      consolidationRunning = v;
-    },
-    get catchUpCancelled() {
-      return catchUpCancelled;
-    },
-    set catchUpCancelled(v) {
-      catchUpCancelled = v;
-    },
-    get selectedGroupCharacter() {
-      return selectedGroupCharacter;
-    },
-    set selectedGroupCharacter(v) {
-      selectedGroupCharacter = v;
-    },
     clearAllInjections,
     onChatChanged,
-    getSelectedCharacterName,
     getStableExtractionWindowWithFallback,
   });
   initTooltips();
@@ -2008,13 +1905,13 @@ jQuery(async function () {
     // skipped when another extension fires a quiet generation between
     // MESSAGE_RECEIVED and CHARACTER_MESSAGE_RENDERED.
     if (type === 'normal') {
-      generationInProgress = true;
+      state.generationInProgress = true;
       $('#sm_recap_overlay').remove();
       recapOverlayChatMeta = null;
     }
   });
   eventSource.on(event_types.MESSAGE_RECEIVED, () => {
-    generationInProgress = false;
+    state.generationInProgress = false;
   });
   // Allow external extensions to dismiss the recap overlay programmatically
   // (e.g. Discord Connector can dispatch this when the user sends a command
@@ -2027,7 +1924,7 @@ jQuery(async function () {
   // and a summary was successfully generated for it.
   $(document).on('smart_memory:arc_resolved_with_summary', async (e, characterName, groupId) => {
     const settings = getSettings();
-    const charName = groupId ? selectedGroupCharacter : characterName;
+    const charName = groupId ? state.selectedGroupCharacter : characterName;
     if (
       settings.canon_enabled &&
       settings.arcs_enabled &&
@@ -2074,7 +1971,7 @@ jQuery(async function () {
     // Without this the next replies are no longer than the remembered length,
     // look like swipes, and are skipped by the whole pipeline until the chat
     // has regrown past its old length.
-    lastKnownChatLength = Math.min(lastKnownChatLength, getContext().chat?.length ?? 0);
+    state.lastKnownChatLength = Math.min(state.lastKnownChatLength, getContext().chat?.length ?? 0);
     // The stored scene start can point past the end of the chat. Pull it back
     // so the scene in progress does not skip the messages written afterwards.
     if (getSettings().enabled) ensureSceneStart();
@@ -2116,8 +2013,8 @@ jQuery(async function () {
     SlashCommand.fromProps({
       name: 'sm-summarize',
       callback: async () => {
-        if (compactionRunning) return 'Compaction already running.';
-        compactionRunning = true;
+        if (state.compactionRunning) return 'Compaction already running.';
+        state.compactionRunning = true;
         setStatusMessage('Extracting short-term memories...');
         try {
           const summary = await runCompaction();
@@ -2137,7 +2034,7 @@ jQuery(async function () {
           });
           return 'Nothing to summarize yet.';
         } finally {
-          compactionRunning = false;
+          state.compactionRunning = false;
         }
       },
       helpString: 'Forces Smart Memory to generate or update the short-term context summary now.',
@@ -2149,10 +2046,10 @@ jQuery(async function () {
     SlashCommand.fromProps({
       name: 'sm-extract',
       callback: async () => {
-        if (extractionRunning) return 'Extraction already running.';
+        if (state.extractionRunning) return 'Extraction already running.';
         const characterName = getCurrentCharacterName();
         if (!characterName) return 'No character active.';
-        extractionRunning = true;
+        state.extractionRunning = true;
         setStatusMessage(`Extracting memories for ${characterName}...`);
         try {
           const context = getContext();
@@ -2180,7 +2077,7 @@ jQuery(async function () {
           });
           return 'Memory extraction complete.';
         } finally {
-          extractionRunning = false;
+          state.extractionRunning = false;
         }
       },
       helpString:
