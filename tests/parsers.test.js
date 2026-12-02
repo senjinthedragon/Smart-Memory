@@ -242,11 +242,11 @@ test('parseArcOutput: parses [arc] lines', () => {
   assert.equal(typeof result.add[0].ts, 'number');
 });
 
-test('parseArcOutput: skips [arc] with content 5 chars or fewer', () => {
-  // 5 chars - skipped
-  assert.equal(parseArcOutput('[arc] Quest', []).add.length, 0);
-  // 6 chars - accepted
-  assert.equal(parseArcOutput('[arc] Quests', []).add.length, 1);
+test('parseArcOutput: skips [arc] with content 15 chars or fewer', () => {
+  // 15 chars - skipped
+  assert.equal(parseArcOutput('[arc] Find the relic.', []).add.length, 0);
+  // 16 chars - accepted
+  assert.equal(parseArcOutput('[arc] Find the relics.', []).add.length, 1);
 });
 
 test('parseArcOutput: resolves arc with sufficient Jaccard overlap', () => {
