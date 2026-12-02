@@ -325,7 +325,7 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
 
     const response = await generateMemoryExtract(
       buildSessionExtractionPrompt(chatHistory, existingText, longtermText),
-      { responseLength: settings.session_response_length ?? 500 },
+      { responseLength: settings.session_response_length ?? 500, task: 'session' },
     );
 
     smLog('[SmartMemory] Session extraction response:', response);
@@ -412,6 +412,8 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
           const triggerPrompt = buildTriggerGenerationPrompt(mem.content);
           const triggerResponse = await generateMemoryExtract(triggerPrompt, {
             responseLength: 60,
+            task: 'triggers',
+            quick: true,
           });
           const raw = parseTriggerResponse(triggerResponse, mem.content);
           mem.triggers = filterTriggersByFrequency(raw, finalActive);
@@ -547,7 +549,10 @@ export async function consolidateSessionMemories(force = false, abortCheck = nul
 
       const response = await generateMemoryExtract(
         buildSessionConsolidationPrompt(type, baseText, batchText),
-        { responseLength: Math.max(400, (base.length + unprocessed.length) * 60) },
+        {
+          responseLength: Math.max(400, (base.length + unprocessed.length) * 60),
+          task: 'session-consolidation',
+        },
       );
 
       smLog(`[SmartMemory] Session consolidation response for [${type}]:`, response);

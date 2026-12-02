@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Thinking setting for the memory model (Ollama source).** A reasoning
+  model such as Gemma 4 thinks before every answer, and on local hardware
+  that thinking is most of the time a memory call takes. The new
+  **Thinking** setting under Memory LLM chooses between "Skip for quick
+  checks" (default), "Never think (fastest)" and "Always think". With
+  thinking off, Gemma 4 passes the full extraction regression suite and a
+  memory pass takes a fraction of the time. Models that do not think, and
+  the other sources, are unaffected.
+- **The status line shows what a memory pass cost.** After an extraction
+  pass that stored something, the status now reads for example "3 items
+  stored for Elara (6 model calls, 48s)".
+- **Per-call timing in the verbose log.** With verbose logging on, every
+  memory model call logs what it was for and how long it took. On the
+  Ollama source the line also shows prompt tokens, output tokens, how much
+  of the output was thinking, and model load time, so a slow pass can be
+  traced to the call that caused it.
+
 ### Fixed
 
 - **Scene history now describes the scene that just ended, not the start of
@@ -26,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Quick yes/no and keyword calls no longer think by default (Ollama
+  source).** AI scene detection, supersession checks and trigger keyword
+  generation ask a reasoning model to answer directly instead of thinking
+  first. On the reference hardware a trigger keyword call that spent close
+  to two minutes thinking now takes under two seconds, with comparable
+  keywords. Choose "Always think" in the new Thinking setting to restore
+  the old behaviour.
 - **Scene summaries read more of the scene.** A long scene is no longer cut
   to its first 2000 characters. Up to about 2000 tokens are used, and when a
   scene is longer than that its opening and its ending are kept and the

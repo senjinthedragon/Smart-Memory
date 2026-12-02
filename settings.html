@@ -1598,6 +1598,19 @@
                 <i class="fa-solid fa-rotate"></i>
               </button>
             </div>
+            <label>
+              Thinking
+              <span
+                class="sm-info"
+                data-tooltip="Only matters for reasoning models such as Gemma 4. A reasoning model thinks before every answer, and that thinking is most of the time a memory call takes. 'Skip for quick checks' lets yes/no and keyword calls (scene detection, supersession checks, trigger keywords) answer directly while extraction still thinks. 'Never think' makes every memory call answer directly, which is several times faster - run Test Extraction Model to confirm quality holds for your model. 'Always think' leaves thinking to the model."
+                >ⓘ</span
+              >
+              <select id="sm_memory_thinking" class="text_pole">
+                <option value="auto">Skip for quick checks (default)</option>
+                <option value="off">Never think (fastest)</option>
+                <option value="on">Always think</option>
+              </select>
+            </label>
           </div>
 
           <!-- OpenAI Compatible settings (shown when source = openai_compatible) -->

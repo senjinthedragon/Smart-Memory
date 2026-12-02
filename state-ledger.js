@@ -241,7 +241,10 @@ export async function runStateCardExtraction(characterName, messages, abortCheck
 
     const prompt = buildStateCardPrompt(chatExcerpt, entityList);
 
-    const response = await generateMemoryExtract(prompt, { responseLength: 400 });
+    const response = await generateMemoryExtract(prompt, {
+      responseLength: 400,
+      task: 'state-ledger',
+    });
     smLog('[SmartMemory] State ledger raw response:', response);
 
     if (!response || response.trim().toUpperCase() === 'NONE') return 0;

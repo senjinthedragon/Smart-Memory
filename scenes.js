@@ -123,7 +123,11 @@ export async function sceneSimilarity(a, b) {
 export async function detectSceneBreakAI(messageText, previousMessageText) {
   try {
     const prompt = buildSceneDetectPrompt(messageText, previousMessageText);
-    const response = await generateMemoryExtract(prompt, { responseLength: 5 });
+    const response = await generateMemoryExtract(prompt, {
+      responseLength: 5,
+      task: 'scene-detect',
+      quick: true,
+    });
     return response?.trim().toUpperCase().startsWith('YES') ?? false;
   } catch (err) {
     console.error('[SmartMemory] AI scene break detection failed:', err);
@@ -272,6 +276,7 @@ export async function summarizeScene(sceneMessages) {
 
     const response = await generateMemoryExtract(prompt, {
       responseLength: settings.scene_summary_length ?? 200,
+      task: 'scene-summary',
     });
 
     return response?.trim() || null;

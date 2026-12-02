@@ -139,6 +139,7 @@ export async function checkContinuity(characterName) {
 
     const response = await generateMemoryExtract(prompt, {
       responseLength: settings.continuity_response_length ?? 300,
+      task: 'continuity',
     });
 
     smLog('[SmartMemory] Continuity check response:', response);
@@ -164,6 +165,7 @@ export async function generateRepair(contradictions, characterName) {
 
   const note = await generateMemoryExtract(prompt, {
     responseLength: settings.continuity_response_length ?? 300,
+    task: 'continuity-repair',
   });
 
   smLog('[SmartMemory] Repair note generated:', note);

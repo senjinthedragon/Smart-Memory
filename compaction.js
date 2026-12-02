@@ -198,12 +198,14 @@ export async function runCompaction({ includeLastMessage = false } = {}) {
         // The prompt body already contains {{new_events}} and {{existing_summary}},
         // so sending the full chat as priorMessages would duplicate the new messages.
         chatMessages: [],
+        task: 'summary-update',
       });
     } else {
       // Full compaction: first time or fresh chat with no existing summary.
       raw = await generateMemorySummarize(buildSummaryPrompt(storedMemories), {
         responseLength: settings.compaction_response_length || 2000,
         includeLastMessage,
+        task: 'summary',
       });
     }
 

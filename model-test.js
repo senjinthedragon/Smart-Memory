@@ -483,6 +483,7 @@ export async function runModelTest(
     const response = await generateMemoryExtract(prompt, {
       responseLength: def.responseLength,
       onChunk,
+      task: `test-${def.name}`,
     });
     smLog(`[ModelTest] Raw response for tier "${def.name}":`, response);
     const { items, count } = def.parse(response);

@@ -286,6 +286,7 @@ export async function extractEpistemicKnowledge(
 
     const response = await generateMemoryExtract(prompt, {
       responseLength: settings.epistemic_response_length ?? 400,
+      task: 'epistemic',
     });
 
     smLog('[SmartMemory] Epistemic raw response:', response);

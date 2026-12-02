@@ -53,7 +53,7 @@ import {
   SCENE_FALLBACK_MESSAGES,
   generateMemoryId,
 } from './constants.js';
-import { memory_sources, fetchOllamaModels } from './generate.js';
+import { memory_sources, thinking_modes, fetchOllamaModels } from './generate.js';
 import { runCompaction, injectSummary, loadAndInjectSummary } from './compaction.js';
 import {
   extractAndStoreMemories,
@@ -168,6 +168,12 @@ export const defaultSettings = {
   // Maximum tokens the Memory LLM may generate per extraction call.
   // 8192 covers any thinking model comfortably. -1 means unlimited (Ollama only).
   generation_budget: 8192,
+
+  // When a reasoning model may think during memory work (Ollama source only).
+  // 'auto' - quick yes/no and keyword calls skip thinking, extraction keeps it
+  // 'off'  - no memory call thinks
+  // 'on'   - thinking is left to the model
+  memory_thinking: 'auto',
 
   // Minimum number of AI messages between long-term and session injection refreshes.
   // 1 = refresh on every extraction pass (default / current behaviour).
@@ -1068,6 +1074,14 @@ export function bindSettingsUI(ctrl) {
     extension_settings[MODULE_NAME].ollama_model = $(this).val().trim();
     saveSettingsDebounced();
   });
+
+  // When the memory model may think. Read by generate.js on every call.
+  $('#sm_memory_thinking')
+    .val(s.memory_thinking ?? thinking_modes.auto)
+    .on('change', function () {
+      extension_settings[MODULE_NAME].memory_thinking = $(this).val();
+      saveSettingsDebounced();
+    });
 
   // Populate Ollama model list on load if Ollama is already selected.
   if (currentSource === memory_sources.ollama) {

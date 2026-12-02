@@ -79,6 +79,7 @@ export async function generateRecap() {
     const response = await generateMemorySummarize(RECAP_PROMPT, {
       responseLength: settings.recap_response_length ?? 300,
       includeLastMessage: true,
+      task: 'recap',
     });
     return response?.trim() || null;
   } catch (err) {

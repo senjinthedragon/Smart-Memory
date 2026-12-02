@@ -629,6 +629,7 @@ export async function generateArcSummary(arcContent) {
   const prompt = buildArcSummaryPrompt(arcContent, sceneSummaries, memoriesText);
   const response = await generateMemoryExtract(prompt, {
     responseLength: settings.arc_summary_response_length ?? 300,
+    task: 'arc-summary',
   });
 
   if (!response?.trim()) return null;
@@ -672,7 +673,7 @@ export async function extractArcs(messages, characterName = null, abortCheck = n
 
     const response = await generateMemoryExtract(
       buildArcExtractionPrompt(chatHistory, existingText),
-      { responseLength: settings.arcs_response_length ?? 400 },
+      { responseLength: settings.arcs_response_length ?? 400, task: 'arcs' },
     );
 
     smLog('[SmartMemory] Arc extraction response:', response);

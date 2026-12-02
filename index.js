@@ -62,7 +62,7 @@ import {
   PROMPT_KEY_EPISTEMIC,
   PROMPT_KEY_STATE_LEDGER,
 } from './constants.js';
-import { memory_sources, abortCurrentMemoryGeneration } from './generate.js';
+import { memory_sources, abortCurrentMemoryGeneration, getMemoryCallTotals } from './generate.js';
 import { SlashCommandParser } from '../../../slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '../../../slash-commands/SlashCommand.js';
 import {
@@ -295,6 +295,19 @@ function getStableExtractionWindow(chat, windowSize) {
 
   const start = Math.max(0, cutoff - windowSize);
   return chat.slice(start, cutoff);
+}
+
+/**
+ * Describes what a memory pass cost, for the status line and the verbose log.
+ * @param {{calls: number, ms: number}} before - getMemoryCallTotals() reading taken when the pass started.
+ * @returns {string} For example "6 model calls, 48s". Empty when no call was made.
+ */
+function describePassCost(before) {
+  const after = getMemoryCallTotals();
+  const calls = after.calls - before.calls;
+  if (calls <= 0) return '';
+  const seconds = Math.round((after.ms - before.ms) / 1000);
+  return `${calls} model call${calls === 1 ? '' : 's'}, ${seconds}s`;
 }
 
 /**
@@ -626,6 +639,7 @@ async function onCharacterMessageRendered(messageId, type) {
 
         if (messagesSinceLastExtraction >= extractEvery) {
           extractionRunning = true;
+          const passStart = getMemoryCallTotals();
           smLog(`[SmartMemory] Solo extraction starting at ${new Date().toISOString()}`);
 
           // Use separate windows per tier. Both memory tiers use a smart window
@@ -882,9 +896,11 @@ async function onCharacterMessageRendered(messageId, type) {
             if (shouldRefreshInjections) maybeInjectUnified();
             updateTokenDisplay();
             autoTuneBudgets(characterName);
+            const passCost = describePassCost(passStart);
+            smLog(`[SmartMemory] Solo extraction finished: ${passCost || 'no model calls'}.`);
             setStatusMessage(
               total > 0
-                ? `${total} item${total === 1 ? '' : 's'} stored for ${characterName}.`
+                ? `${total} item${total === 1 ? '' : 's'} stored for ${characterName}${passCost ? ` (${passCost})` : ''}.`
                 : '',
             );
 
@@ -1555,6 +1571,7 @@ async function onGroupWrapperFinished({ type } = {}) {
 
         if (messagesSinceLastExtraction >= extractEvery) {
           extractionRunning = true;
+          const passStart = getMemoryCallTotals();
           smLog(`[SmartMemory] Group extraction starting at ${new Date().toISOString()}`);
 
           const lastExtractCutoff = context.chatMetadata?.[META_KEY]?.lastExtractCutoff ?? null;
@@ -1797,7 +1814,13 @@ async function onGroupWrapperFinished({ type } = {}) {
               updateRelationshipHistoryUI(selectedGroupCharacter);
               updateSessionUI();
 
-              setStatusMessage(total > 0 ? `${total} item${total === 1 ? '' : 's'} stored.` : '');
+              const passCost = describePassCost(passStart);
+              smLog(`[SmartMemory] Group extraction finished: ${passCost || 'no model calls'}.`);
+              setStatusMessage(
+                total > 0
+                  ? `${total} item${total === 1 ? '' : 's'} stored${passCost ? ` (${passCost})` : ''}.`
+                  : '',
+              );
               autoTuneBudgets(selectedGroupCharacter);
 
               const metaAfterGroup = context.chatMetadata?.[META_KEY];

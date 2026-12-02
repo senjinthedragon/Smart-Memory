@@ -135,6 +135,7 @@ export async function generateCanon(characterName) {
 
   const response = await generateMemoryExtract(prompt, {
     responseLength: settings.canon_response_length ?? 600,
+    task: 'canon',
   });
 
   if (!response?.trim()) return null;

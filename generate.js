@@ -27,12 +27,20 @@
  * chat uses a larger roleplay-tuned model.
  *
  * memory_sources                - enum of supported sources: 'main' | 'webllm' | 'ollama' | 'openai_compatible' | 'connection_profile'
+ * thinking_modes                - values of the memory_thinking setting: 'auto' | 'off' | 'on'
  * generateMemoryExtract         - for extraction tasks (self-contained prompt, no chat context needed);
  *                                 automatically strips reasoning blocks on non-main paths
  *                                 using ST's reasoning template list (main API path handled by ST itself)
  * generateMemorySummarize       - for summarization tasks (needs the full chat context)
  * fetchOllamaModels             - returns the list of models installed in a local Ollama instance
  * abortCurrentMemoryGeneration  - cancels any in-flight Ollama or OpenAI-compat fetch immediately
+ * getMemoryCallTotals           - running count and total duration of memory model calls
+ * getMemoryCallLog              - the most recent memory model calls with their timings
+ *
+ * Thinking: a reasoning model spends most of every call on its thinking block,
+ * however small the task. On the Ollama source the memory_thinking setting
+ * decides when that is worth it - see wantsThinkingOff. Other sources keep
+ * whatever their backend is configured to do.
  */
 
 import {
@@ -44,6 +52,7 @@ import {
 import { getContext, extension_settings } from '../../../extensions.js';
 import { reasoning_templates, parseReasoningFromString } from '../../../../scripts/reasoning.js';
 import { estimateTokens, MEMORY_GENERATION_BUDGET, MODULE_NAME } from './constants.js';
+import { smLog } from './logging.js';
 import {
   isWebLlmSupported,
   generateWebLlmChatPrompt,
@@ -141,6 +150,158 @@ function getSource() {
   return extension_settings[MODULE_NAME]?.source ?? memory_sources.main;
 }
 
+// ---- Thinking control ---------------------------------------------------
+
+/**
+ * Values of the memory_thinking setting.
+ * auto - quick yes/no and keyword calls skip thinking, everything else uses the model's default
+ * off  - no memory call thinks
+ * on   - thinking is never touched (the model's default applies everywhere)
+ */
+export const thinking_modes = {
+  auto: 'auto',
+  off: 'off',
+  on: 'on',
+};
+
+/**
+ * Decides whether a call should ask the backend to skip the thinking block.
+ * @param {boolean} quick - True for a short decision or keyword call that needs no reasoning.
+ * @returns {boolean}
+ */
+function wantsThinkingOff(quick) {
+  const mode = extension_settings[MODULE_NAME]?.memory_thinking ?? thinking_modes.auto;
+  if (mode === thinking_modes.off) return true;
+  if (mode === thinking_modes.on) return false;
+  return quick === true;
+}
+
+/**
+ * Remembers which Ollama models can think, keyed by "url|model". Holds the
+ * lookup promise so calls that start together share one request.
+ */
+const ollamaThinkingSupport = new Map();
+
+/**
+ * Returns true if the Ollama model lists the "thinking" capability. Only such
+ * models are sent the think field - a model without it has nothing to switch
+ * off, and an Ollama version that predates the field does not report it.
+ * A failed lookup is not remembered, so it is retried on the next call.
+ * @param {string} url - Ollama base URL.
+ * @param {string} model
+ * @returns {Promise<boolean>}
+ */
+function ollamaModelCanThink(url, model) {
+  const key = `${url}|${model}`;
+  if (!ollamaThinkingSupport.has(key)) {
+    const lookup = (async () => {
+      try {
+        const response = await fetch(`${url}/api/show`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model }),
+        });
+        if (!response.ok) throw new Error(`Ollama responded with ${response.status}`);
+        const data = await response.json();
+        return Array.isArray(data.capabilities) && data.capabilities.includes('thinking');
+      } catch {
+        ollamaThinkingSupport.delete(key);
+        return false;
+      }
+    })();
+    ollamaThinkingSupport.set(key, lookup);
+  }
+  return ollamaThinkingSupport.get(key);
+}
+
+// ---- Call statistics ----------------------------------------------------
+
+/** How many recent calls getMemoryCallLog keeps. */
+const MAX_CALL_LOG = 50;
+
+/** Most recent memory model calls, oldest first. */
+const callLog = [];
+
+/** Running totals since the page was loaded. */
+const callTotals = { calls: 0, ms: 0 };
+
+/**
+ * Timing details reported by the backend for the call in progress. Set by
+ * generateOllama from the fields Ollama returns with a finished response and
+ * picked up by recordCall. Null when the source reports nothing. Memory calls
+ * run one at a time, so a single slot is enough.
+ */
+let backendTiming = null;
+
+/**
+ * Converts the timing fields of a finished Ollama response into milliseconds.
+ * @param {object} data - Final /api/chat response object (or final stream chunk).
+ * @param {number} thinkingChars - Length of the thinking text the call produced.
+ * @returns {object}
+ */
+function readOllamaTiming(data, thinkingChars) {
+  const ms = (ns) => (typeof ns === 'number' ? Math.round(ns / 1e6) : null);
+  return {
+    load_ms: ms(data.load_duration),
+    prompt_tokens: data.prompt_eval_count ?? null,
+    prompt_ms: ms(data.prompt_eval_duration),
+    output_tokens: data.eval_count ?? null,
+    output_ms: ms(data.eval_duration),
+    thinking_chars: thinkingChars,
+  };
+}
+
+/**
+ * Adds a finished call to the log and the running totals, and writes one
+ * line to the verbose log so slow passes can be traced to the call that
+ * caused them.
+ * @param {string} task - Short label of what the call was for.
+ * @param {number} startedAt - Date.now() value taken before the call.
+ */
+function recordCall(task, startedAt) {
+  const ms = Math.round(Date.now() - startedAt);
+  const entry = { task, ms, ts: Date.now(), ...(backendTiming ?? {}) };
+  backendTiming = null;
+  callLog.push(entry);
+  if (callLog.length > MAX_CALL_LOG) callLog.shift();
+  callTotals.calls += 1;
+  callTotals.ms += ms;
+
+  const sec = (v) => (v / 1000).toFixed(1);
+  const parts = [];
+  if (entry.prompt_tokens != null) {
+    parts.push(`prompt ${entry.prompt_tokens} tok ${sec(entry.prompt_ms ?? 0)}s`);
+  }
+  if (entry.output_tokens != null) {
+    parts.push(`output ${entry.output_tokens} tok ${sec(entry.output_ms ?? 0)}s`);
+  }
+  if (entry.thinking_chars) parts.push(`thinking ${entry.thinking_chars} chars`);
+  if (entry.load_ms > 500) parts.push(`model load ${sec(entry.load_ms)}s`);
+  smLog(
+    `[SmartMemory] Model call "${task}": ${sec(ms)}s${parts.length ? ` (${parts.join(', ')})` : ''}`,
+  );
+}
+
+/**
+ * Returns how many memory model calls have finished since the page was
+ * loaded and how long they took together. Take one reading before a pass and
+ * one after to get the cost of that pass.
+ * @returns {{calls: number, ms: number}}
+ */
+export function getMemoryCallTotals() {
+  return { ...callTotals };
+}
+
+/**
+ * Returns the most recent memory model calls, oldest first. Each entry has
+ * the task label, the wall time in ms, and - on the Ollama source - the
+ * prompt, output, thinking and model load figures Ollama reported.
+ * @returns {Array<object>}
+ */
+export function getMemoryCallLog() {
+  return callLog.map((entry) => ({ ...entry }));
+}
+
 /**
  * Returns the configured ST connection profile ID, or null if not set.
  * @returns {string|null}
@@ -221,6 +382,7 @@ export async function fetchOllamaModels(baseUrl) {
  * @param {Array} [priorMessages] - Optional prior messages for summarization context.
  * @param {number} [numPredict] - Token generation limit passed as Ollama's num_predict option.
  * @param {(snapshot: {content: string, thinking: string}) => void} [onChunk] - optional streaming preview callback
+ * @param {boolean} [skipThinking] - Ask a thinking-capable model to answer without its thinking block.
  * @returns {Promise<string>}
  */
 async function generateOllama(
@@ -228,6 +390,7 @@ async function generateOllama(
   priorMessages = [],
   numPredict = getGenerationBudget(),
   onChunk = null,
+  skipThinking = false,
 ) {
   const settings = extension_settings[MODULE_NAME];
   const url = getOllamaUrl();
@@ -236,6 +399,10 @@ async function generateOllama(
 
   const messages = [...priorMessages, { role: 'user', content: prompt }];
   const streaming = typeof onChunk === 'function';
+
+  // think is a top-level field of /api/chat. It is only sent to switch
+  // thinking off, and only to models that can think.
+  const thinkOff = skipThinking && (await ollamaModelCanThink(url, model));
 
   const thisController = new AbortController();
   memoryAbortController = thisController;
@@ -247,6 +414,7 @@ async function generateOllama(
         model,
         messages,
         stream: streaming,
+        ...(thinkOff ? { think: false } : {}),
         options: {
           num_predict: numPredict,
         },
@@ -257,6 +425,7 @@ async function generateOllama(
 
     if (!streaming) {
       const data = await response.json();
+      backendTiming = readOllamaTiming(data, data.message?.thinking?.length ?? 0);
       return data.message?.content ?? '';
     }
 
@@ -276,6 +445,9 @@ async function generateOllama(
         const chunk = JSON.parse(line);
         content += chunk.message?.content ?? '';
         thinking += chunk.message?.thinking ?? '';
+        // The final line of the stream carries the same timing fields as a
+        // non-streaming response.
+        if (chunk.done) backendTiming = readOllamaTiming(chunk, thinking.length);
         onChunk({ content, thinking });
       }
     }
@@ -470,14 +642,37 @@ async function generateOpenAICompat(
  * @param {object} [options]
  * @param {number} [options.responseLength=600] - Max tokens to generate
  * @param {(snapshot: {content: string, thinking: string}) => void} [options.onChunk] - optional streaming preview callback; only honored for the Ollama and local OpenAI Compatible sources
+ * @param {string} [options.task='extract'] - Short label for the call log (e.g. 'session', 'scene-detect')
+ * @param {boolean} [options.quick=false] - True for a short decision or keyword call that needs no reasoning; skips thinking unless the user chose to always think
  * @returns {Promise<string>} The raw model response
  */
-export async function generateMemoryExtract(prompt, { responseLength = 600, onChunk = null } = {}) {
+export async function generateMemoryExtract(
+  prompt,
+  { responseLength = 600, onChunk = null, task = 'extract', quick = false } = {},
+) {
+  const startedAt = Date.now();
+  try {
+    return await runMemoryExtract(prompt, responseLength, onChunk, quick);
+  } finally {
+    recordCall(task, startedAt);
+  }
+}
+
+/**
+ * Body of generateMemoryExtract: routes the prompt to the configured source
+ * and cleans up the response. Split out so the caller can time the whole call.
+ * @param {string} prompt
+ * @param {number} responseLength
+ * @param {Function|null} onChunk
+ * @param {boolean} quick
+ * @returns {Promise<string>}
+ */
+async function runMemoryExtract(prompt, responseLength, onChunk, quick) {
   const source = getSource();
   let raw;
 
   if (source === memory_sources.ollama) {
-    raw = await generateOllama(prompt, [], undefined, onChunk);
+    raw = await generateOllama(prompt, [], undefined, onChunk, wantsThinkingOff(quick));
   } else if (source === memory_sources.openai_compatible) {
     raw = await generateOpenAICompat(prompt, [], undefined, onChunk);
   } else if (source === memory_sources.connection_profile) {
@@ -562,9 +757,27 @@ function trimToBudget(messages, budget) {
  * @param {object} [options]
  * @param {number} [options.responseLength=1500] - Max tokens to generate
  * @param {boolean} [options.skipWIAN=true] - Skip world info / author's note
+ * @param {boolean} [options.includeLastMessage=false] - Keep a trailing AI message in the chat context
+ * @param {Array|null} [options.chatMessages=null] - Chat context to send instead of building it from the chat; an empty array sends none
+ * @param {string} [options.task='summarize'] - Short label for the call log
  * @returns {Promise<string>} The raw model response
  */
-export async function generateMemorySummarize(
+export async function generateMemorySummarize(quietPrompt, options = {}) {
+  const startedAt = Date.now();
+  try {
+    return await runMemorySummarize(quietPrompt, options);
+  } finally {
+    recordCall(options.task ?? 'summarize', startedAt);
+  }
+}
+
+/**
+ * Body of generateMemorySummarize, split out so the caller can time the call.
+ * @param {string} quietPrompt
+ * @param {object} options - See generateMemorySummarize.
+ * @returns {Promise<string>}
+ */
+async function runMemorySummarize(
   quietPrompt,
   { responseLength = 1500, skipWIAN = true, includeLastMessage = false, chatMessages = null } = {},
 ) {
@@ -604,7 +817,13 @@ export async function generateMemorySummarize(
 
     let rawDirect;
     if (source === memory_sources.ollama) {
-      rawDirect = await generateOllama(quietPrompt, priorMessages);
+      rawDirect = await generateOllama(
+        quietPrompt,
+        priorMessages,
+        undefined,
+        null,
+        wantsThinkingOff(false),
+      );
     } else if (source === memory_sources.connection_profile) {
       rawDirect = await generateWithConnectionProfile(
         quietPrompt,

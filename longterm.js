@@ -173,7 +173,11 @@ async function verifyLongtermCandidates(candidates, existing) {
     if (superseded.has(pair.candText)) continue;
     try {
       const prompt = buildSupersessionConfirmPrompt(pair.candObj.content, pair.existingContent);
-      const raw = await generateMemoryExtract(prompt, { responseLength: 20 });
+      const raw = await generateMemoryExtract(prompt, {
+        responseLength: 20,
+        task: 'supersession',
+        quick: true,
+      });
       const answer = raw
         .trim()
         .toUpperCase()
@@ -467,6 +471,7 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
       buildExtractionPrompt(chatHistory, existingText, characterName),
       {
         responseLength: settings.longterm_response_length || 600,
+        task: 'longterm',
       },
     );
 
@@ -607,6 +612,8 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
           const triggerPrompt = buildTriggerGenerationPrompt(mem.content);
           const triggerResponse = await generateMemoryExtract(triggerPrompt, {
             responseLength: 60,
+            task: 'triggers',
+            quick: true,
           });
           const raw = parseTriggerResponse(triggerResponse, mem.content);
           mem.triggers = filterTriggersByFrequency(raw, finalActive);
@@ -645,7 +652,10 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
       try {
         if (statusFn) statusFn(`Extracting relationship history for ${characterName}...`);
         const relPrompt = buildRelationshipDeltaPrompt(chatHistory, stateLines, cardExcerpt);
-        const relResponse = await generateMemoryExtract(relPrompt, { responseLength: 300 });
+        const relResponse = await generateMemoryExtract(relPrompt, {
+          responseLength: 300,
+          task: 'relationships',
+        });
         const deltas = parseRelationshipDeltaResponse(relResponse);
 
         // Only store pairs where the character is one of the parties.
@@ -815,7 +825,10 @@ export async function consolidateMemories(characterName, force = false) {
 
       const response = await generateMemoryExtract(
         buildLongtermConsolidationPrompt(type, baseText, batchText),
-        { responseLength: Math.max(400, (base.length + unprocessed.length) * 60) },
+        {
+          responseLength: Math.max(400, (base.length + unprocessed.length) * 60),
+          task: 'longterm-consolidation',
+        },
       );
 
       smLog(`[SmartMemory] Consolidation response for [${type}]:`, response);

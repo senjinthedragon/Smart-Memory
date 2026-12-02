@@ -234,7 +234,7 @@ If you are on limited VRAM (8GB or less), keep the Message Limit extension enabl
 
 These models have been tested against Smart Memory's extraction prompts and are listed in order of recommendation - each step down trades quality or precision for a smaller footprint or faster extraction. Reference hardware for testing is an RTX 2080 (8 GB VRAM). Models requiring more VRAM than that are noted as community reports.
 
-[**`gemma4`**](https://ollama.com/library/gemma4) - primary recommendation. Passes all extraction tests cleanly. Produces sharp, precise character facts, well-formed arc descriptions, and accurate session details. Does not over-extract - what it finds is genuinely there. Reference hardware uses `e4b-it-q4_K_M` - this is the minimum tested variant and the floor of what is recommended. Larger variants will perform at least as well. Smaller variants have not been tested and are not recommended. The trade-off is speed: Gemma 4 is a reasoning model and thinks before each extraction pass, so it takes longer per message than Qwen. If output quality matters more than extraction speed, this is the model to use. See [Reasoning models](#reasoning-models) below for setup notes.
+[**`gemma4`**](https://ollama.com/library/gemma4) - primary recommendation. Passes all extraction tests cleanly. Produces sharp, precise character facts, well-formed arc descriptions, and accurate session details. Does not over-extract - what it finds is genuinely there. Reference hardware uses `e4b-it-q4_K_M` - this is the minimum tested variant and the floor of what is recommended. Larger variants will perform at least as well. Smaller variants have not been tested and are not recommended. The trade-off is speed: Gemma 4 is a reasoning model and thinks before each extraction pass, so it takes longer per message than Qwen. If output quality matters more than extraction speed, this is the model to use. On the Ollama source the **Thinking** setting decides how much of that time is spent. See [Reasoning models](#reasoning-models) below for setup notes.
 
 [**`Huihui-Qwen3-VL-8B-Instruct-abliterated`**](https://huggingface.co/huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated) (6.1 GB) - good balance of quality and speed. Produces accurate character facts and reliably identifies open narrative threads without the reasoning overhead of Gemma 4. Can over-extract on arcs and session memory - tends to file more items than strictly necessary.
 
@@ -257,7 +257,23 @@ If no template is configured, or the template does not match what your model out
 
 Gemma 4 is the exception among reasoning models - most reasoning models are not good choices for extraction. DeepSeek R1 and similar models tend to run extended thinking blocks, consume their generation budget before producing output, and then produce garbled or incorrect structured data. Gemma 4 performs well above what its size would suggest and handles the structured extraction format cleanly. Do not assume another reasoning model will behave the same way - use the model test to verify before committing to one.
 
-The trade-off specific to Gemma 4 is speed: the thinking block adds time before each extraction pass. If extraction latency is a concern, a non-reasoning model like Qwen3 will be faster. Either way, make sure thinking is not disabled at the model level - some reasoning models produce poor output without their reasoning enabled.
+The trade-off specific to Gemma 4 is speed: the thinking block adds time before each extraction pass. If extraction latency is a concern, a non-reasoning model like Qwen3 will be faster, or thinking can be reduced with the setting below.
+
+#### Thinking and speed
+
+A reasoning model thinks before every answer, however small the question. On local hardware that thinking is most of the time a memory call takes: a yes/no scene check can spend several seconds thinking to produce one word, and an extraction call can spend a minute or more before it writes its first line.
+
+When the Memory LLM source is **Ollama**, the **Thinking** setting decides when that is worth it:
+
+| Option                          | What it does                                                                                                                                                            |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Skip for quick checks (default) | Yes/no and keyword calls - AI scene detection, supersession checks, trigger keywords - answer directly. Extraction, summaries, profiles and everything else still think |
+| Never think (fastest)           | Every memory call answers directly. Several times faster on reasoning models                                                                                            |
+| Always think                    | Thinking is left to the model on every call. This was the behaviour before the setting existed                                                                          |
+
+Whether a model extracts as well without thinking depends on the model. Gemma 4 does: it passes the full extraction regression suite with thinking off. Others may not - some reasoning models produce poor or empty output without their reasoning. After changing the setting, run **Test Extraction Model** to see how your own model does, and switch back if the results get worse.
+
+The setting does nothing for models that do not think, and it only applies to the Ollama source. On the other sources thinking is controlled by the backend itself or by SillyTavern's own reasoning settings.
 
 ### Testing your model
 
@@ -429,6 +445,8 @@ Options: **Main API**, **Ollama**, **OpenAI Compatible**, **WebLLM Extension**, 
 > **Free tier rate limits:** Free tier accounts on cloud providers typically allow only a few requests per minute. Smart Memory makes several sequential requests during catch-up and other multi-pass operations, which can exceed these limits and cause errors partway through. A paid tier or a provider with generous rate limits is recommended for regular use.
 >
 > **Privacy:** Chat history is included in extraction prompts and sent to the configured API. Users with sensitive or adult content should use a local model (Ollama) to keep all data on their own machine.
+
+**Thinking** (Ollama source): decides when a reasoning model may think during memory work - **Skip for quick checks** (default), **Never think (fastest)**, or **Always think**. This is the single biggest speed setting for reasoning models such as Gemma 4. See [Thinking and speed](#thinking-and-speed).
 
 **Advanced:** A **Generation budget** slider is available in advanced mode. It sets the maximum tokens the Memory LLM may generate per extraction call. The default of 8192 is generous enough for any thinking model under normal conditions. Raise it only if extractions are consistently aborting before producing output on a very verbose thinking model. An **Unlimited (-1)** checkbox is also available - use it with caution on local hardware, as a runaway generation will lock up Ollama until it is manually stopped.
 
