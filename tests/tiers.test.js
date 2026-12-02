@@ -7,7 +7,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { host, resetHost, setModel, makeChat } from './st-stub/host.mjs';
+import { host, resetHost, makeChat } from './st-stub/host.mjs';
+import { scriptedModel, tasks } from './st-stub/model.mjs';
 import { MODULE_NAME, META_KEY, EXTRACTION_MAX_CHARS } from '../constants.js';
 import { defaultSettings } from '../settings.js';
 import { extractSessionMemories, consolidateSessionMemories } from '../session.js';
@@ -44,37 +45,6 @@ function setup(overrides = {}) {
   host.chatMetadata[META_KEY] = {};
   return host.extension_settings[MODULE_NAME];
 }
-
-// Which task a prompt belongs to, read from the task tag every prompt carries.
-const TASK_TAGS = [
-  ['session-consolidation', '[SESSION MEMORY CONSOLIDATION TASK'],
-  ['session', '[SESSION MEMORY EXTRACTION'],
-  ['longterm-consolidation', '[MEMORY CONSOLIDATION TASK'],
-  ['longterm', '[MEMORY EXTRACTION TASK'],
-  ['arcs', '[STORY ARC EXTRACTION'],
-  ['relationships', '[RELATIONSHIP HISTORY TASK'],
-  ['triggers', '[KEYWORD TASK'],
-  ['profiles', '[PROFILE GENERATION TASK'],
-  ['state-ledger', '[STATE EXTRACTION TASK'],
-];
-
-/**
- * Installs a fake model that answers per task and records what it was asked.
- * @param {Object<string, string|function(string): string>} answers - Answer per task name.
- * @returns {Array<{task: string, prompt: string}>} The calls, filled in as they happen.
- */
-function scriptedModel(answers) {
-  const calls = [];
-  setModel(async (prompt) => {
-    const task = TASK_TAGS.find(([, tag]) => prompt.includes(tag))?.[0] ?? 'other';
-    calls.push({ task, prompt });
-    const answer = answers[task] ?? '';
-    return typeof answer === 'function' ? await answer(prompt) : answer;
-  });
-  return calls;
-}
-
-const tasks = (calls) => calls.map((c) => c.task);
 
 const SHORT_CHAT = [
   'I need a blade that is light and has good reach.',

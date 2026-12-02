@@ -24,6 +24,8 @@ export const host = {
   modelCalls: [],
   // The fake model: (prompt, options) => string. Replace with setModel().
   model: async () => '',
+  // Model calls that have been started and not answered yet.
+  inFlight: 0,
   saves: { metadata: 0, settings: 0 },
 };
 
@@ -51,6 +53,7 @@ export function resetHost(overrides = {}) {
   host.maxContext = 8192;
   host.modelCalls = [];
   host.model = async () => '';
+  host.inFlight = 0;
   host.saves = { metadata: 0, settings: 0 };
   Object.assign(host, overrides);
 }
@@ -77,4 +80,42 @@ export function makeChat(lines, { user = 'User', char = 'Elara' } = {}) {
     is_user: i % 2 === 0,
     is_system: false,
   }));
+}
+
+/**
+ * Like resetHost, but keeps the settings object. Use between tests once the
+ * extension has been started: its settings panel code holds on to the
+ * settings it loaded, so they are changed in place instead of replaced.
+ * @param {object} [overrides] - Fields to set on the host after the reset.
+ */
+export function resetChat(overrides = {}) {
+  const settings = { ...host.extension_settings };
+  resetHost(overrides);
+  Object.assign(host.extension_settings, settings);
+}
+
+/**
+ * Runs the ready handlers the extension registered with jQuery(fn), which is
+ * what loads its settings and subscribes it to SillyTavern's events. Safe to
+ * call more than once: each handler runs a single time.
+ */
+export async function startExtension() {
+  const handlers = globalThis.__stReadyHandlers.splice(0);
+  for (const fn of handlers) await fn();
+}
+
+/**
+ * Waits until the fake model has been idle for a moment. The extension defers
+ * its per-turn work with setTimeout and then awaits model calls one after
+ * another, so "no new call and nothing in flight for a while" means the
+ * pipeline has finished.
+ * @param {number} [quietMs=40] - How long things must stay quiet.
+ */
+export async function settle(quietMs = 40) {
+  let seen = -1;
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, quietMs));
+    if (host.inFlight === 0 && host.modelCalls.length === seen) return;
+    seen = host.modelCalls.length;
+  }
 }

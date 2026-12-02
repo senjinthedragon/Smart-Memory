@@ -46,14 +46,22 @@ export function setExtensionPrompt(key, value, position, depth, scan = false, ro
   host.prompts[key] = { value, position, depth, scan, role };
 }
 
+async function ask(kind, prompt, options) {
+  host.modelCalls.push({ kind, ...options });
+  host.inFlight++;
+  try {
+    return await host.model(String(prompt ?? ''), options);
+  } finally {
+    host.inFlight--;
+  }
+}
+
 export async function generateRaw(options = {}) {
-  host.modelCalls.push({ kind: 'raw', ...options });
-  return await host.model(String(options.prompt ?? ''), options);
+  return await ask('raw', options.prompt, options);
 }
 
 export async function generateQuietPrompt(options = {}) {
-  host.modelCalls.push({ kind: 'quiet', ...options });
-  return await host.model(String(options.quietPrompt ?? ''), options);
+  return await ask('quiet', options.quietPrompt, options);
 }
 
 export function getCurrentChatId() {

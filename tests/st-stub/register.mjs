@@ -51,7 +51,17 @@ function inert() {
   return proxy;
 }
 
-globalThis.$ = globalThis.jQuery = inert();
+// jQuery(fn) registers a ready handler. There is no document to become ready,
+// so the handlers are collected and a test runs them when it wants the
+// extension initialised (see startExtension in host.mjs).
+globalThis.__stReadyHandlers = [];
+const inertRoot = inert();
+globalThis.$ = globalThis.jQuery = new Proxy(inertRoot, {
+  apply(_target, _thisArg, args) {
+    if (typeof args[0] === 'function') globalThis.__stReadyHandlers.push(args[0]);
+    return inertRoot;
+  },
+});
 globalThis.toastr = { info() {}, success() {}, warning() {}, error() {}, clear() {} };
 globalThis.document = {
   querySelector: () => null,

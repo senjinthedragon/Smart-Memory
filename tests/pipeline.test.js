@@ -1,0 +1,288 @@
+// Tests that drive the real per-turn pipeline in index.js with fake events.
+//
+// Needs the stub loader (see tests/st-stub/register.mjs). The extension is
+// started once, the way SillyTavern starts it, and every test then loads a
+// chat and emits the events SillyTavern emits around a reply.
+//
+// These pin down what a turn does today - which model calls, in which order,
+// and what gets stored - so the pipeline can be reorganised without changing
+// behaviour by accident.
+
+import test, { before } from 'node:test';
+import assert from 'node:assert/strict';
+import { host, resetHost, resetChat, startExtension, settle, makeChat } from './st-stub/host.mjs';
+import { eventSource } from './st-stub/script.js';
+import { scriptedModel, tasks } from './st-stub/model.mjs';
+import { MODULE_NAME, META_KEY } from '../constants.js';
+import { defaultSettings } from '../settings.js';
+import { loadCharacterMemories } from '../longterm.js';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+before(async () => {
+  resetHost();
+  await import('../index.js');
+  await startExtension();
+});
+
+/**
+ * Starts a test from a clean chat with known settings, and lets the extension
+ * handle the chat load (it debounces that by 100 ms).
+ */
+async function openChat(lines, settings = {}, hostOverrides = {}) {
+  resetChat(hostOverrides);
+  const s = host.extension_settings[MODULE_NAME];
+  for (const key of Object.keys(s)) delete s[key];
+  Object.assign(s, structuredClone(defaultSettings), {
+    enabled: true,
+    source: 'main',
+    hardware_profile: 'a',
+    embedding_enabled: false,
+    longterm_triggers_enabled: false,
+    consolidation_enabled: false,
+    scene_ai_detect: false,
+    session_extract_every: 1,
+    longterm_extract_every: 1,
+    ...settings,
+  });
+  // No stored character data from an earlier test.
+  s.characters = {};
+  host.chat = makeChat(lines);
+  host.chatMetadata = {};
+  await eventSource.emit('CHAT_CHANGED');
+  await sleep(130);
+  await settle();
+}
+
+/** Appends a user message and a reply, and emits what SillyTavern emits for it. */
+async function playTurn(userText, replyText, { type = 'normal', name = 'Elara' } = {}) {
+  host.chat.push({ name: 'User', mes: userText, is_user: true, is_system: false });
+  await eventSource.emit('MESSAGE_SENT', host.chat.length - 1);
+  await eventSource.emit('GENERATION_STARTED', type, {}, false);
+  host.chat.push({ name, mes: replyText, is_user: false, is_system: false });
+  await eventSource.emit('MESSAGE_RECEIVED', host.chat.length - 1);
+  await eventSource.emit('CHARACTER_MESSAGE_RENDERED', host.chat.length - 1, type);
+  await settle();
+}
+
+const OPENING = [
+  'I need a blade that is light and has good reach.',
+  'Elara sets the hammer down. "For the Ashwood? You will want ash-proof steel."',
+  'You know the Ashwood?',
+  '"I grew up in Port Varen. I watched ships go in from that side. Few came back."',
+];
+
+const ANSWERS = {
+  session:
+    '[scene:2:session] The forge is dim, lit by a single flame.\n' +
+    '[revelation:3:session] Elara grew up in Port Varen near the Ashwood.',
+  longterm:
+    '[fact:2:permanent:entity=Elara/character] Elara grew up near Port Varen on the south coast.\n' +
+    '[fact:2:permanent:entity=Elara/character] Elara has a burn scar on her right forearm.',
+  relationships: 'Elara -> User: trusting(medium), guarded(low)',
+  arcs: '[arc] The user must cross the Ashwood and needs a blade made for it.',
+  'state-ledger': '[state:Elara:character] location=the forge | mood=guarded',
+  profiles:
+    '<character_state>Elara is guarded but helpful.</character_state>\n' +
+    '<world_state>The Ashwood is dangerous.</world_state>\n' +
+    '<relationship_matrix>Elara -> User: cautious trust.</relationship_matrix>',
+  'scene-summary': 'They spoke at the forge about the Ashwood and a blade.',
+};
+
+// ---- Solo ------------------------------------------------------------------
+
+test('solo: a turn at the extraction interval runs the tiers in a fixed order', async () => {
+  await openChat(OPENING, { state_ledger_enabled: true });
+  const calls = scriptedModel(ANSWERS);
+
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+
+  assert.deepEqual(tasks(calls), [
+    'session',
+    'longterm',
+    'relationships',
+    'arcs',
+    'state-ledger',
+    'profiles',
+  ]);
+  const meta = host.chatMetadata[META_KEY];
+  assert.equal(meta.sessionMemories.length, 2);
+  assert.equal(loadCharacterMemories('Elara').length, 2);
+  assert.equal(meta.storyArcs.length, 1);
+  // The reply that was just written can still be swiped away, so the pass
+  // stops in front of it.
+  assert.equal(meta.lastExtractCutoff, host.chat.length - 1);
+  for (const call of calls.slice(0, 2)) {
+    assert.ok(!call.prompt.includes('Two days. Come to the east door.'));
+    assert.ok(call.prompt.includes('Can you have it ready soon?'));
+  }
+  // What was stored is in the prompt for the next reply.
+  assert.ok(host.prompts.smart_memory_session.value.includes('Port Varen'));
+  assert.ok(host.prompts.smart_memory_long.value.includes('burn scar'));
+});
+
+test('solo: nothing is extracted before the interval is reached', async () => {
+  await openChat(OPENING, { session_extract_every: 3, longterm_extract_every: 3 });
+  const calls = scriptedModel(ANSWERS);
+
+  await playTurn('First question.', 'First answer.');
+  await playTurn('Second question.', 'Second answer.');
+  assert.deepEqual(tasks(calls), []);
+
+  await playTurn('Third question.', 'Third answer.');
+  assert.equal(tasks(calls)[0], 'session');
+});
+
+test('solo: a swipe is not a new turn', async () => {
+  await openChat(OPENING);
+  const calls = scriptedModel(ANSWERS);
+
+  host.chat[host.chat.length - 1].mes = '"I know it better than I would like."';
+  await eventSource.emit('GENERATION_STARTED', 'swipe', {}, false);
+  await eventSource.emit('MESSAGE_RECEIVED', host.chat.length - 1);
+  await eventSource.emit('CHARACTER_MESSAGE_RENDERED', host.chat.length - 1, 'swipe');
+  await settle();
+
+  assert.deepEqual(tasks(calls), []);
+});
+
+test('solo: a prompt-only dry run does not make the next reply get skipped', async () => {
+  await openChat(OPENING);
+  const calls = scriptedModel(ANSWERS);
+
+  // The Prompt Manager assembling the prompt: a dry run, no reply follows.
+  await eventSource.emit('GENERATION_STARTED', 'normal', {}, true);
+  // A reply that arrives without its own GENERATION_STARTED in between.
+  host.chat.push({ name: 'User', mes: 'And the price?', is_user: true, is_system: false });
+  host.chat.push({ name: 'Elara', mes: '"Forty silver."', is_user: false, is_system: false });
+  await eventSource.emit('CHARACTER_MESSAGE_RENDERED', host.chat.length - 1, 'normal');
+  await settle();
+
+  assert.equal(tasks(calls)[0], 'session');
+});
+
+test('solo: replies after deleting messages are still processed', async () => {
+  await openChat([...OPENING, 'One more thing.', '"Go on."']);
+  const calls = scriptedModel(ANSWERS);
+
+  host.chat.splice(-2, 2);
+  await eventSource.emit('MESSAGE_DELETED', host.chat.length);
+  await playTurn('Can you have it ready soon?', '"Two days."');
+
+  assert.equal(tasks(calls)[0], 'session');
+});
+
+test('solo: a scene break summarises the scene that ended and moves the scene start', async () => {
+  await openChat(OPENING, { scene_min_messages: 2 });
+  const calls = scriptedModel(ANSWERS);
+
+  await playTurn('Lead the way.', '***\n\nThe harbour road was empty when they reached it.');
+
+  assert.equal(tasks(calls)[0], 'scene-summary');
+  const summaryPrompt = calls[0].prompt;
+  // The scene that ended is the forge conversation, not the exchange that opened the new one.
+  assert.ok(summaryPrompt.includes('I grew up in Port Varen'));
+  assert.ok(!summaryPrompt.includes('The harbour road was empty'));
+  const meta = host.chatMetadata[META_KEY];
+  assert.equal(meta.sceneHistory.length, 1);
+  assert.equal(meta.sceneStart, OPENING.length);
+});
+
+test('solo: with AI scene detection on, every turn asks one yes/no question first', async () => {
+  await openChat(OPENING, {
+    scene_ai_detect: true,
+    session_extract_every: 3,
+    longterm_extract_every: 3,
+  });
+  const calls = scriptedModel({ ...ANSWERS, 'scene-detect': 'NO' });
+
+  await playTurn('Is it sharp?', '"It will be."');
+
+  assert.deepEqual(tasks(calls), ['scene-detect']);
+  assert.equal(host.chatMetadata[META_KEY].sceneHistory, undefined);
+});
+
+test('solo: switching chats in the middle of a pass stops it before the next tier', async () => {
+  await openChat(OPENING);
+  const calls = scriptedModel({
+    ...ANSWERS,
+    longterm: async () => {
+      // The user opens another chat while the long-term call is running.
+      host.chatId = 'chat-2';
+      host.chat = makeChat(['Different chat.', 'Different reply.']);
+      host.chatMetadata = {};
+      await eventSource.emit('CHAT_CHANGED');
+      await sleep(130);
+      return ANSWERS.longterm;
+    },
+  });
+
+  await playTurn('Can you have it ready soon?', '"Two days."');
+  await sleep(150);
+  await settle();
+
+  // The relationship call belongs to the long-term step that was already
+  // running: it is made for the old character and stored with that character.
+  assert.deepEqual(tasks(calls), ['session', 'longterm', 'relationships']);
+  // Nothing of the old chat's pass was written into the chat that is now open.
+  assert.equal(host.chatMetadata[META_KEY]?.storyArcs, undefined);
+  assert.equal(host.chatMetadata[META_KEY]?.lastExtractCutoff, undefined);
+});
+
+// ---- Group -----------------------------------------------------------------
+
+const GROUP = {
+  groupId: 'g1',
+  groups: [{ id: 'g1', members: ['elara.png', 'finn.png'], disabled_members: [] }],
+  characters: [
+    { name: 'Elara', avatar: 'elara.png', description: '' },
+    { name: 'Finn', avatar: 'finn.png', description: '' },
+  ],
+};
+
+/** Plays one group round: the user speaks, then each listed member replies. */
+async function playRound(userText, replies) {
+  host.chat.push({ name: 'User', mes: userText, is_user: true, is_system: false });
+  await eventSource.emit('MESSAGE_SENT', host.chat.length - 1);
+  await eventSource.emit('GROUP_WRAPPER_STARTED', { type: 'normal' });
+  for (const [name, text] of replies) {
+    const chId = host.characters.findIndex((c) => c.name === name);
+    await eventSource.emit('GROUP_MEMBER_DRAFTED', chId);
+    host.name2 = name;
+    await eventSource.emit('GENERATION_STARTED', 'normal', {}, false);
+    host.chat.push({ name, mes: text, is_user: false, is_system: false });
+    await eventSource.emit('MESSAGE_RECEIVED', host.chat.length - 1);
+    await eventSource.emit('CHARACTER_MESSAGE_RENDERED', host.chat.length - 1, 'normal');
+  }
+  await eventSource.emit('GROUP_WRAPPER_FINISHED', { type: 'normal' });
+  await settle();
+}
+
+test('group: one round extracts session once and long-term once per member who spoke', async () => {
+  await openChat(OPENING, {}, GROUP);
+  const calls = scriptedModel({
+    ...ANSWERS,
+    longterm: (prompt) =>
+      prompt.includes('ACTIVE CHARACTER FOR THIS MEMORY STORE: Finn')
+        ? '[fact:2:permanent:entity=Finn/character] Finn carves wood like his father did.'
+        : ANSWERS.longterm,
+  });
+
+  await playRound('Tell me about the Ashwood, both of you.', [
+    ['Elara', '"Ships went in and did not come back."'],
+    ['Finn', '"My father carved the markers along its edge."'],
+  ]);
+  // Extraction reads up to, not including, the newest reply, so a second
+  // round is what brings both members' first replies into the window.
+  await playRound('Go on.', [
+    ['Elara', '"There is little more to tell."'],
+    ['Finn', '"There is plenty more."'],
+  ]);
+
+  const all = tasks(calls);
+  assert.equal(all.filter((t) => t === 'session').length, 2, 'one session call per round');
+  assert.ok(all.filter((t) => t === 'longterm').length >= 2, 'long-term runs per member');
+  assert.ok(loadCharacterMemories('Finn').some((m) => m.content.includes('carves wood')));
+  assert.ok(loadCharacterMemories('Elara').some((m) => m.content.includes('burn scar')));
+  assert.ok(!loadCharacterMemories('Elara').some((m) => m.content.includes('carves wood')));
+});
