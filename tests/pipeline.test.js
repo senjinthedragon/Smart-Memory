@@ -10,10 +10,26 @@
 
 import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
-import { host, resetHost, resetChat, startExtension, settle, makeChat } from './st-stub/host.mjs';
+import {
+  host,
+  resetHost,
+  resetChat,
+  startExtension,
+  settle,
+  makeChat,
+  trigger,
+} from './st-stub/host.mjs';
 import { eventSource } from './st-stub/script.js';
 import { scriptedModel, tasks } from './st-stub/model.mjs';
-import { MODULE_NAME, META_KEY, PROMPT_KEY_LONG, PROMPT_KEY_UNIFIED } from '../constants.js';
+import {
+  MODULE_NAME,
+  META_KEY,
+  PROMPT_KEY_SHORT,
+  PROMPT_KEY_LONG,
+  PROMPT_KEY_SESSION,
+  PROMPT_KEY_SCENES,
+  PROMPT_KEY_UNIFIED,
+} from '../constants.js';
 import { defaultSettings } from '../settings.js';
 import { loadCharacterMemories, isFreshStart, getReadOnlyStartIndex } from '../longterm.js';
 import { clearSessionMemories, injectSessionMemories } from '../session.js';
@@ -646,4 +662,125 @@ test('read-only: it cannot be switched off while a memory pass is running', asyn
   assert.equal(outcome, 'busy');
   assert.equal(isFreshStart(), true);
   assert.deepEqual(host.popups, [], 'the question is not asked');
+});
+
+// ---- Panel buttons ---------------------------------------------------------
+
+/** What the user opening another chat looks like to the extension. */
+async function switchChat() {
+  host.chatId = 'chat-2';
+  host.name2 = 'Finn';
+  host.chat = makeChat(['Different chat.', 'Different reply.']);
+  host.chatMetadata = {};
+  await eventSource.emit('CHAT_CHANGED');
+  await sleep(130);
+}
+
+test('panel: Extract Now stores session memories and puts them in the prompt', async () => {
+  await openChat(OPENING);
+  const calls = scriptedModel(ANSWERS);
+
+  await trigger('#sm_extract_session_now');
+
+  assert.deepEqual(tasks(calls), ['session']);
+  assert.equal(host.chatMetadata[META_KEY].sessionMemories.length, 2);
+  assert.ok(host.prompts[PROMPT_KEY_SESSION].value.includes('Port Varen'));
+  assert.equal(state.extractionRunning, false);
+});
+
+test('panel: a session extraction that ends after a chat switch stores nothing in the new chat', async () => {
+  await openChat(OPENING);
+  scriptedModel({
+    session: async () => {
+      await switchChat();
+      return ANSWERS.session;
+    },
+  });
+
+  await trigger('#sm_extract_session_now');
+
+  assert.equal(host.chatMetadata[META_KEY]?.sessionMemories, undefined);
+  assert.ok(!(host.prompts[PROMPT_KEY_SESSION]?.value ?? '').includes('Port Varen'));
+});
+
+test('panel: a scene summary that arrives after a chat switch is not filed in the new chat', async () => {
+  await openChat(OPENING);
+  scriptedModel({
+    'scene-summary': async () => {
+      await switchChat();
+      // A pass has started in the chat that is open now.
+      state.extractionRunning = true;
+      return ANSWERS['scene-summary'];
+    },
+  });
+
+  await trigger('#sm_extract_scenes_now');
+
+  assert.equal(host.chatMetadata[META_KEY]?.sceneHistory, undefined);
+  assert.ok(!(host.prompts[PROMPT_KEY_SCENES]?.value ?? '').includes('at the forge'));
+  // The old chat's job did not release the flag the new chat's pass holds.
+  assert.equal(state.extractionRunning, true);
+  state.extractionRunning = false;
+});
+
+test('panel: buttons that extract do nothing while a memory pass is running', async () => {
+  await openChat(OPENING);
+  const calls = scriptedModel(ANSWERS);
+
+  state.extractionRunning = true;
+  await trigger('#sm_extract_session_now');
+  await trigger('#sm_extract_now');
+  await trigger('#sm_extract_arcs_now');
+  await trigger('#sm_extract_scenes_now');
+  assert.equal(state.extractionRunning, true, 'the flag still belongs to the pass');
+  state.extractionRunning = false;
+
+  assert.deepEqual(tasks(calls), []);
+});
+
+test("panel: Extract Now in a group reads the selected member's part of the round", async () => {
+  await openChat(
+    [
+      'Tell me about the Ashwood, both of you.',
+      ['Elara', '"Ships went in and did not come back."'],
+      ['Finn', '"My father carved the markers along its edge."'],
+      'Go on.',
+      ['Elara', '"There is little more to tell."'],
+    ],
+    { relationships_enabled: false },
+    GROUP,
+  );
+  state.selectedGroupCharacter = 'Finn';
+  const calls = scriptedModel({
+    longterm: '[fact:2:permanent:entity=Finn/character] Finn carves wood like his father did.',
+  });
+
+  await trigger('#sm_extract_now');
+
+  assert.deepEqual(tasks(calls), ['longterm']);
+  assert.ok(calls[0].prompt.includes('My father carved the markers'));
+  assert.ok(!calls[0].prompt.includes('Ships went in and did not come back'));
+  assert.ok(loadCharacterMemories('Finn').some((m) => m.content.includes('carves wood')));
+  // The new memory is in the prompt straight away, not only after the next pass.
+  assert.ok(host.prompts[PROMPT_KEY_LONG].value.includes('carves wood'));
+});
+
+test('/sm-summarize: a summary that arrives after a chat switch is not put in the new prompt', async () => {
+  await openChat(OPENING, { compaction_enabled: true });
+  // The summary call is the only one this command makes.
+  scriptedModel({
+    other: async () => {
+      await switchChat();
+      // A summary update has started in the chat that is open now.
+      state.compactionRunning = true;
+      return 'Elara agreed to forge a blade for the Ashwood.';
+    },
+  });
+
+  const result = await slashCommand('sm-summarize').callback();
+
+  assert.equal(result, '');
+  assert.ok(!(host.prompts[PROMPT_KEY_SHORT]?.value ?? '').includes('agreed to forge'));
+  assert.equal(state.compactionRunning, true, "the new chat's flag is left alone");
+  state.compactionRunning = false;
 });

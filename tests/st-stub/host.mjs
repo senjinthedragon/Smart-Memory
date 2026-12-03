@@ -121,6 +121,19 @@ export async function startExtension() {
 }
 
 /**
+ * Runs the handler the extension bound with $(selector).on(event, fn), the
+ * way a click on a button or a change of a control would. Resolves when the
+ * handler has finished.
+ * @param {string} selector - The id selector the handler was bound to, for example '#sm_recap_now'.
+ * @param {string} [event='click']
+ */
+export async function trigger(selector, event = 'click') {
+  const handler = globalThis.__stHandlers.get(`${selector} ${event}`);
+  if (!handler) throw new Error(`No ${event} handler is bound to ${selector}`);
+  await handler.call(globalThis.$(selector), { preventDefault() {}, stopPropagation() {} });
+}
+
+/**
  * Waits until the fake model has been idle for a moment. The extension defers
  * its per-turn work with setTimeout and then awaits model calls one after
  * another, so "no new call and nothing in flight for a while" means the

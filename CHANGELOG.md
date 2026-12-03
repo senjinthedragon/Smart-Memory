@@ -196,6 +196,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the session in chunks through the same pass as everything else, stops
   cleanly when the chat is switched, and waits its turn when a memory pass is
   already running.
+- **Panel buttons could write one chat's result into another.** Summarize
+  Now, the Extract Now buttons, Summarize Scene, Regenerate Profiles, Generate
+  Canon, Check Continuity and Recap all wait for the model and then store,
+  inject or show the answer. If another chat was opened in the meantime, the
+  answer landed there: a scene summary filed in the wrong chat's history,
+  session memories and arcs saved to the wrong chat, a summary or a recap of
+  the previous chat shown over the new one. Each of these now drops its
+  result when its chat is no longer the open one. `/sm-summarize` and
+  `/sm-recap` got the same check.
+- **Extract Now (long-term) left the prompt as it was.** New memories were
+  stored but only reached the prompt after the next automatic pass. The
+  button now re-injects them. In a group chat it also reads only the selected
+  member's part of the conversation, like the automatic pass, instead of
+  every member's replies.
+- **Extract Now (story arcs) did not update pinned arcs.** The button did not
+  say which character or group the chat belongs to, so an arc it resolved
+  stayed open in that character's or group's pinned arcs.
+- **`/sm-check` pointed at an empty panel.** Its message says to look at the
+  Smart Memory panel for details, and the panel showed nothing. The
+  contradictions are now listed there.
+- **Summarize Now left "Extracting short-term memories..." on the status line**
+  when there was nothing to summarize.
+- **The "busy" message blamed Memorize Chat** for every kind of running job.
+  It now says a memory pass is running when that is what is in the way.
 
 ### Changed
 

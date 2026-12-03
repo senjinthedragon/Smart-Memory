@@ -72,10 +72,8 @@ import {
 import {
   extractArcs,
   injectArcs,
-  loadArcs,
   loadArcSummaries,
-  loadGroupPersistentArcs,
-  saveGroupPersistentArcs,
+  syncResolvedArcsToGroup,
 } from './arcs.js';
 import { checkContinuity, generateRepair, injectRepair, clearRepair } from './continuity.js';
 import { getHardwareProfile } from './embeddings.js';
@@ -211,31 +209,6 @@ function describePassCost(before) {
 }
 
 // ---- The extraction pass ------------------------------------------------
-
-/**
- * Marks arcs that were resolved in the chat as resolved in the group's
- * persistent store too, so the state carries into the group's future chats.
- * Solo chats do this inside extractArcs through the character name; a group's
- * arcs belong to the group, not to one member.
- * @param {string} groupId
- */
-function syncResolvedArcsToGroup(groupId) {
-  const resolved = new Set(
-    loadArcs()
-      .filter((a) => a.resolved)
-      .map((a) => a.content),
-  );
-  if (resolved.size === 0) return;
-  const persistent = loadGroupPersistentArcs(groupId);
-  let changed = false;
-  for (const arc of persistent) {
-    if (resolved.has(arc.content) && !arc.resolved) {
-      arc.resolved = true;
-      changed = true;
-    }
-  }
-  if (changed) saveGroupPersistentArcs(groupId, persistent);
-}
 
 /**
  * Runs the extraction tiers over the given stretches of chat, one model call

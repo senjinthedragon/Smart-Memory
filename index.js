@@ -104,7 +104,7 @@ import {
 } from './graph-migration.js';
 import { injectProfiles, loadProfiles } from './profiles.js';
 import { setPassTurnType } from './memory-utils.js';
-import { state, getCurrentCharacterName } from './pipeline-state.js';
+import { state, chatSwitchGuard, getCurrentCharacterName } from './pipeline-state.js';
 import { clearUnifiedSlot, maybeInjectUnified } from './unified-inject.js';
 import { registerSmartMemoryMacros } from './macros.js';
 import { smLog } from './logging.js';
@@ -135,6 +135,7 @@ import {
   showSearchResults,
   initTooltips,
   initTypePickers,
+  showContinuityResult,
 } from './ui.js';
 import { defaultSettings, loadSettings, bindSettingsUI } from './settings.js';
 import { autoTuneBudgets } from './budgets.js';
@@ -842,7 +843,11 @@ jQuery(async function () {
       callback: async () => {
         const characterName = getCurrentCharacterName();
         if (!characterName) return 'No character active.';
+        const chatChanged = chatSwitchGuard();
         const contradictions = await checkContinuity(characterName);
+        // The toast below points at the panel, so the findings go there too,
+        // unless the panel shows another chat by now.
+        if (!chatChanged()) showContinuityResult(contradictions);
         if (contradictions.length === 0) {
           toastr.info('No contradictions found.', 'Smart Memory', {
             timeOut: 4000,
@@ -869,10 +874,13 @@ jQuery(async function () {
       name: 'sm-summarize',
       callback: async () => {
         if (state.compactionRunning) return 'Compaction already running.';
+        const chatChanged = chatSwitchGuard();
         state.compactionRunning = true;
         setStatusMessage('Extracting short-term memories...');
         try {
           const summary = await runCompaction();
+          // The summary belongs to the chat the command was given in.
+          if (chatChanged()) return '';
           if (summary) {
             injectSummary(summary);
             updateShortTermUI(summary);
@@ -889,7 +897,9 @@ jQuery(async function () {
           });
           return 'Nothing to summarize yet.';
         } finally {
-          state.compactionRunning = false;
+          // After a chat change the flag was reset for the chat that is open
+          // now, where another summary may be holding it.
+          if (!chatChanged()) state.compactionRunning = false;
         }
       },
       helpString: 'Forces Smart Memory to generate or update the short-term context summary now.',
@@ -930,7 +940,11 @@ jQuery(async function () {
     SlashCommand.fromProps({
       name: 'sm-recap',
       callback: async () => {
+        const chatChanged = chatSwitchGuard();
         const recap = await generateRecap();
+        // A recap of the chat that was open when the command was given would
+        // cover the chat that is open now.
+        if (chatChanged()) return '';
         if (!recap) {
           toastr.error('Recap generation failed.', 'Smart Memory', {
             timeOut: 4000,

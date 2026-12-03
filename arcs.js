@@ -40,6 +40,7 @@
  * loadGroupPersistentArcs  - returns the group-level persistent arc array
  * saveGroupPersistentArcs  - writes a persistent arc array to group-level storage
  * mergeGroupPersistentArcs - merges group-level persistent arcs into chatMetadata on chat open
+ * syncResolvedArcsToGroup  - marks arcs resolved in the chat as resolved in the group's persistent store
  * pruneOrphanedGroupArcs  - removes group arc stores for groups that no longer exist
  * promoteArc             - marks a chat arc as persistent and saves it to character or group level
  * demoteArc              - removes the persistent flag from an arc and cleans character or group level
@@ -915,4 +916,29 @@ export function injectArcs() {
     false,
     settings.arcs_role ?? extension_prompt_roles.SYSTEM,
   );
+}
+
+/**
+ * Marks arcs that were resolved in the chat as resolved in the group's
+ * persistent store too, so the state carries into the group's future chats.
+ * Solo chats do this inside extractArcs through the character name; a group's
+ * arcs belong to the group, not to one member.
+ * @param {string} groupId
+ */
+export function syncResolvedArcsToGroup(groupId) {
+  const resolved = new Set(
+    loadArcs()
+      .filter((a) => a.resolved)
+      .map((a) => a.content),
+  );
+  if (resolved.size === 0) return;
+  const persistent = loadGroupPersistentArcs(groupId);
+  let changed = false;
+  for (const arc of persistent) {
+    if (resolved.has(arc.content) && !arc.resolved) {
+      arc.resolved = true;
+      changed = true;
+    }
+  }
+  if (changed) saveGroupPersistentArcs(groupId, persistent);
 }

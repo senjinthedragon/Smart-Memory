@@ -56,9 +56,57 @@ function inert() {
 // extension initialised (see startExtension in host.mjs).
 globalThis.__stReadyHandlers = [];
 const inertRoot = inert();
+
+// $('#some_id') hands out a stand-in that also remembers what was bound to it
+// with .on(event, fn), keyed "selector event". A test can then press a
+// button or change a control: see `trigger` in host.mjs. Methods that return
+// the same element in jQuery keep the stand-in, so the usual
+// $('#x').prop(...).on(...) chain is recorded. Anything that moves to other
+// elements (find, closest, parent) drops to the plain stand-in.
+globalThis.__stHandlers = new Map();
+const SAME_ELEMENT = new Set([
+  'prop',
+  'val',
+  'attr',
+  'text',
+  'html',
+  'show',
+  'hide',
+  'toggle',
+  'empty',
+  'off',
+  'addClass',
+  'removeClass',
+  'toggleClass',
+]);
+const elements = new Map();
+function element(selector) {
+  if (elements.has(selector)) return elements.get(selector);
+  const proxy = new Proxy(function () {}, {
+    get(_target, prop) {
+      if (prop === 'on') {
+        return (event, handler) => {
+          if (typeof handler === 'function') {
+            globalThis.__stHandlers.set(`${selector} ${event}`, handler);
+          }
+          return proxy;
+        };
+      }
+      if (SAME_ELEMENT.has(prop)) return () => proxy;
+      return inertRoot[prop];
+    },
+    apply() {
+      return proxy;
+    },
+  });
+  elements.set(selector, proxy);
+  return proxy;
+}
+
 globalThis.$ = globalThis.jQuery = new Proxy(inertRoot, {
   apply(_target, _thisArg, args) {
     if (typeof args[0] === 'function') globalThis.__stReadyHandlers.push(args[0]);
+    if (typeof args[0] === 'string' && args[0].startsWith('#')) return element(args[0]);
     return inertRoot;
   },
 });

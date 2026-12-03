@@ -76,7 +76,14 @@ import {
   getOpenSceneMessages,
   setSceneStart,
 } from './scenes.js';
-import { extractArcs, injectArcs, clearArcs, clearArcSummaries, loadArcSummaries } from './arcs.js';
+import {
+  extractArcs,
+  injectArcs,
+  clearArcs,
+  clearArcSummaries,
+  loadArcSummaries,
+  syncResolvedArcsToGroup,
+} from './arcs.js';
 import { runModelTest } from './model-test.js';
 
 /** Set to true while a model test is running to allow cancellation. */
@@ -94,7 +101,12 @@ import { clearSessionEntityRegistry } from './graph-migration.js';
 import { clearStateLedger, injectStateLedger } from './state-ledger.js';
 import { generateProfiles, injectProfiles, clearProfiles, loadProfiles } from './profiles.js';
 import { clearUnifiedSlot, injectUnified, maybeInjectUnified } from './unified-inject.js';
-import { state, getSelectedCharacterName, getChatCharacters } from './pipeline-state.js';
+import {
+  state,
+  chatSwitchGuard,
+  getSelectedCharacterName,
+  getChatCharacters,
+} from './pipeline-state.js';
 import { isMemorizeRunning, cancelMemorizeChat, runMemorizeChat } from './memorize.js';
 import {
   TUNABLE_TIERS,
@@ -120,6 +132,8 @@ import {
   updateEntityPanel,
   updateTokenDisplay,
   updateEmbeddingNotice,
+  showContinuityResult,
+  showQueuedRepair,
 } from './ui.js';
 
 // ---- Default settings ---------------------------------------------------
@@ -433,6 +447,48 @@ function showError(operation, err) {
 }
 
 /**
+ * Runs the job behind a panel button that asks the model for something.
+ *
+ * The button is disabled until the job ends. The job is handed `left`, a
+ * check that turns true once another chat has been opened. The model can
+ * take minutes, and whatever a job stores, injects or shows afterwards lands
+ * in the chat that is open by then: a job passes `left` to the tier function
+ * as its abort check where the function takes one, and returns right after
+ * an await when `left()` is true. An error from a job whose chat was left is
+ * logged and not shown.
+ *
+ * @param {HTMLElement} button - The clicked button.
+ * @param {string} title - What the job is, for the error message.
+ * @param {string} status - Status line while the job runs.
+ * @param {function(function(): boolean): Promise<void>} job - Receives `left`.
+ * @param {'extractionRunning'|'compactionRunning'|'continuityCheckRunning'|null} [flag] -
+ *   A running flag of pipeline-state.js to hold while the job runs, which
+ *   keeps the automatic pipeline from doing the same work at the same time.
+ * @returns {Promise<void>}
+ */
+async function panelJob(button, title, status, job, flag = null) {
+  const left = chatSwitchGuard();
+  const $button = $(button).prop('disabled', true);
+  if (flag) state[flag] = true;
+  setStatusMessage(status);
+  try {
+    await job(left);
+  } catch (err) {
+    if (left()) {
+      console.error(`[SmartMemory] ${title} failed after its chat was closed:`, err);
+    } else {
+      showError(title, err);
+      setStatusMessage('');
+    }
+  } finally {
+    $button.prop('disabled', false);
+    // After a chat change the flag was reset for the chat that is open now,
+    // where another job may be holding it.
+    if (flag && !left()) state[flag] = false;
+  }
+}
+
+/**
  * Binds all settings panel controls to their corresponding settings values.
  * Each control reads from extension_settings[MODULE_NAME] on mount and writes
  * back on change, calling saveSettingsDebounced() to persist.
@@ -443,23 +499,27 @@ export function bindSettingsUI(ctrl) {
   const s = extension_settings[MODULE_NAME];
 
   /**
-   * Returns true and shows a warning toast if a catch-up or compaction is
-   * currently running. Use this to block manual extract/clear buttons that
-   * would conflict with an in-progress background job.
+   * Returns true and shows a warning toast if Memorize Chat, a memory pass
+   * or a summary update is currently running. Use this to block manual
+   * extract/clear buttons that would conflict with an in-progress job.
    * @returns {boolean}
    */
   function isCatchUpRunning() {
     // isMemorizeRunning also covers a run whose chat was left and that is
     // still finishing its last model call.
-    if (state.extractionRunning || state.compactionRunning || isMemorizeRunning()) {
+    if (isMemorizeRunning()) {
       toastr.warning(
         'Cannot do this while Memorize Chat is running. Cancel it first.',
         'Smart Memory',
-        {
-          timeOut: 4000,
-          positionClass: 'toast-bottom-right',
-        },
+        { timeOut: 4000, positionClass: 'toast-bottom-right' },
       );
+      return true;
+    }
+    if (state.extractionRunning || state.compactionRunning) {
+      toastr.warning('A memory pass is running. Try again when it has finished.', 'Smart Memory', {
+        timeOut: 4000,
+        positionClass: 'toast-bottom-right',
+      });
       return true;
     }
     return false;
@@ -1172,25 +1232,25 @@ export function bindSettingsUI(ctrl) {
   $('#sm_summarize_now').on('click', async function () {
     if (isCatchUpRunning()) return;
     if (state.compactionRunning) return;
-    state.compactionRunning = true;
-    setStatusMessage('Extracting short-term memories...');
-    $(this).prop('disabled', true);
-    try {
-      const summary = await runCompaction();
-      if (summary) {
+    await panelJob(
+      this,
+      'Summary generation',
+      'Extracting short-term memories...',
+      async (left) => {
+        const summary = await runCompaction();
+        if (left()) return;
+        if (!summary) {
+          setStatusMessage('Nothing to summarize yet.');
+          return;
+        }
         injectSummary(summary);
         updateShortTermUI(summary);
         maybeInjectUnified();
         updateTokenDisplay();
         setStatusMessage('Summary updated.');
-      }
-    } catch (err) {
-      showError('Summary generation', err);
-      setStatusMessage('');
-    } finally {
-      $(this).prop('disabled', false);
-      state.compactionRunning = false;
-    }
+      },
+      'compactionRunning',
+    );
   });
 
   $('#sm_generate_canon').on('click', async function () {
@@ -1207,10 +1267,9 @@ export function bindSettingsUI(ctrl) {
       );
       return;
     }
-    $(this).prop('disabled', true);
-    setStatusMessage('Generating canon summary...');
-    try {
+    await panelJob(this, 'Canon generation', 'Generating canon summary...', async (left) => {
       const text = await generateCanon(characterName);
+      if (left()) return;
       if (text) {
         injectCanon(characterName);
         updateCanonUI(characterName);
@@ -1221,12 +1280,7 @@ export function bindSettingsUI(ctrl) {
         setStatusMessage('');
         toastr.warning('Canon generation returned no output.', 'Smart Memory');
       }
-    } catch (err) {
-      showError('Canon generation', err);
-      setStatusMessage('');
-    } finally {
-      $(this).prop('disabled', false);
-    }
+    });
   });
 
   // Allow manual edits to the summary textarea to take effect immediately.
@@ -1712,32 +1766,43 @@ export function bindSettingsUI(ctrl) {
 
   $('#sm_extract_now').on('click', async function () {
     if (isCatchUpRunning()) return;
-    if (state.extractionRunning || state.consolidationRunning) return;
+    if (state.consolidationRunning) return;
     const characterName = getSelectedCharacterName();
     if (!characterName) return;
-    state.extractionRunning = true;
-    $(this).prop('disabled', true);
-    setStatusMessage(`Extracting memories for ${characterName}...`);
-    try {
-      const context = getContext();
-      const recentMessages = getStableExtractionWindowWithFallback(context.chat, 20);
-      const count = await extractAndStoreMemories(characterName, recentMessages, setStatusMessage);
-      saveSettingsDebounced();
-      updateLongTermUI(characterName);
-      updateRelationshipHistoryUI(characterName);
-      updateEpistemicUI(characterName);
-      setStatusMessage(
-        count > 0
-          ? `${count} new memor${count === 1 ? 'y' : 'ies'} saved for ${characterName}.`
-          : `No new memories found for ${characterName}.`,
-      );
-    } catch (err) {
-      showError('Memory extraction', err);
-      setStatusMessage('');
-    } finally {
-      $(this).prop('disabled', false);
-      state.extractionRunning = false;
-    }
+    await panelJob(
+      this,
+      'Memory extraction',
+      `Extracting memories for ${characterName}...`,
+      async (left) => {
+        const context = getContext();
+        const stable = getStableExtractionWindowWithFallback(context.chat, 20);
+        // In a group, a member's memories come from the messages that member
+        // was part of, as in the automatic pass.
+        const recentMessages = context.groupId
+          ? stable.filter((m) => m.is_user || m.name === characterName)
+          : stable;
+        const count = await extractAndStoreMemories(characterName, recentMessages, (text) => {
+          if (!left()) setStatusMessage(text);
+        });
+        // Long-term memories belong to the character, so they are kept even
+        // when the chat was switched meanwhile. Only the panel is left alone.
+        saveSettingsDebounced();
+        if (left()) return;
+        await injectMemories(characterName);
+        injectRelationshipHistory(characterName);
+        maybeInjectUnified();
+        updateLongTermUI(characterName);
+        updateRelationshipHistoryUI(characterName);
+        updateEpistemicUI(characterName);
+        updateTokenDisplay();
+        setStatusMessage(
+          count > 0
+            ? `${count} new memor${count === 1 ? 'y' : 'ies'} saved for ${characterName}.`
+            : `No new memories found for ${characterName}.`,
+        );
+      },
+      'extractionRunning',
+    );
   });
 
   $('#sm_clear_memories').on('click', async function () {
@@ -1832,26 +1897,27 @@ export function bindSettingsUI(ctrl) {
   $('#sm_extract_session_now').on('click', async function () {
     if (isCatchUpRunning()) return;
     if (isFreshStart()) return;
-    $(this).prop('disabled', true);
-    setStatusMessage('Extracting session memories...');
-    try {
-      const context = getContext();
-      const recentMessages = getStableExtractionWindowWithFallback(context.chat, 40);
-      const count = await extractSessionMemories(recentMessages);
-      await injectSessionMemories();
-      updateSessionUI();
-      updateTokenDisplay();
-      setStatusMessage(
-        count > 0
-          ? `${count} session item${count === 1 ? '' : 's'} saved.`
-          : 'No new session items found.',
-      );
-    } catch (err) {
-      showError('Session extraction', err);
-      setStatusMessage('');
-    } finally {
-      $(this).prop('disabled', false);
-    }
+    await panelJob(
+      this,
+      'Session extraction',
+      'Extracting session memories...',
+      async (left) => {
+        const context = getContext();
+        const recentMessages = getStableExtractionWindowWithFallback(context.chat, 40);
+        const count = await extractSessionMemories(recentMessages, left);
+        if (left()) return;
+        await injectSessionMemories();
+        maybeInjectUnified();
+        updateSessionUI();
+        updateTokenDisplay();
+        setStatusMessage(
+          count > 0
+            ? `${count} session item${count === 1 ? '' : 's'} saved.`
+            : 'No new session items found.',
+        );
+      },
+      'extractionRunning',
+    );
   });
 
   $('#sm_clear_session').on('click', async function () {
@@ -1926,19 +1992,27 @@ export function bindSettingsUI(ctrl) {
 
   $('#sm_extract_scenes_now').on('click', async function () {
     if (isCatchUpRunning()) return;
-    $(this).prop('disabled', true);
-    setStatusMessage('Summarizing current scene...');
-    try {
-      const context = getContext();
-      // Summarise the scene in progress. If it has no messages yet (a scene
-      // was just archived), fall back to the last messages of the chat.
-      const chatLength = context.chat.length;
-      const openScene = getOpenSceneMessages();
-      const messages = openScene.some((m) => m.mes && !m.is_system)
-        ? openScene
-        : context.chat.slice(-SCENE_FALLBACK_MESSAGES);
-      const summary = await summarizeScene(messages);
-      if (summary) {
+    await panelJob(
+      this,
+      'Scene extraction',
+      'Summarizing current scene...',
+      async (left) => {
+        const context = getContext();
+        // Summarise the scene in progress. If it has no messages yet (a scene
+        // was just archived), fall back to the last messages of the chat.
+        const chatLength = context.chat.length;
+        const openScene = getOpenSceneMessages();
+        const messages = openScene.some((m) => m.mes && !m.is_system)
+          ? openScene
+          : context.chat.slice(-SCENE_FALLBACK_MESSAGES);
+        const summary = await summarizeScene(messages);
+        // The scene history is loaded after the model call, so without this
+        // check the summary would be filed in the chat that is open by then.
+        if (left()) return;
+        if (!summary) {
+          setStatusMessage('Scene summary failed.');
+          return;
+        }
         const history = loadSceneHistory();
         const max = extension_settings[MODULE_NAME].scene_max_history ?? 5;
         history.push({ summary, ts: Date.now() });
@@ -1948,18 +2022,13 @@ export function bindSettingsUI(ctrl) {
         setSceneStart(chatLength);
         await saveSceneHistory(history);
         injectSceneHistory();
+        maybeInjectUnified();
         updateScenesUI();
         updateTokenDisplay();
         setStatusMessage('Scene added to history.');
-      } else {
-        setStatusMessage('Scene summary failed.');
-      }
-    } catch (err) {
-      showError('Scene extraction', err);
-      setStatusMessage('');
-    } finally {
-      $(this).prop('disabled', false);
-    }
+      },
+      'extractionRunning',
+    );
   });
 
   $('#sm_clear_scenes').on('click', async function () {
@@ -2024,23 +2093,30 @@ export function bindSettingsUI(ctrl) {
 
   $('#sm_extract_arcs_now').on('click', async function () {
     if (isCatchUpRunning()) return;
-    $(this).prop('disabled', true);
-    setStatusMessage('Extracting story arcs...');
-    try {
-      const context = getContext();
-      const recentMessages = getStableExtractionWindowWithFallback(context.chat, 100);
-      const count = await extractArcs(recentMessages);
-      injectArcs();
-      updateArcsUI();
-      setStatusMessage(
-        count > 0 ? `${count} arc${count === 1 ? '' : 's'} found.` : 'No new arcs found.',
-      );
-    } catch (err) {
-      showError('Arc extraction', err);
-      setStatusMessage('');
-    } finally {
-      $(this).prop('disabled', false);
-    }
+    await panelJob(
+      this,
+      'Arc extraction',
+      'Extracting story arcs...',
+      async (left) => {
+        const context = getContext();
+        const recentMessages = getStableExtractionWindowWithFallback(context.chat, 100);
+        // A resolved arc is also removed from the character's pinned arcs,
+        // which needs the character's name. A group's pinned arcs belong to
+        // the group and are updated after the call.
+        const soloCharacter = context.groupId ? null : getSelectedCharacterName();
+        const count = await extractArcs(recentMessages, soloCharacter, left);
+        if (left()) return;
+        if (context.groupId) syncResolvedArcsToGroup(context.groupId);
+        injectArcs();
+        maybeInjectUnified();
+        updateArcsUI();
+        updateTokenDisplay();
+        setStatusMessage(
+          count > 0 ? `${count} arc${count === 1 ? '' : 's'} found.` : 'No new arcs found.',
+        );
+      },
+      'extractionRunning',
+    );
   });
 
   $('#sm_clear_arcs').on('click', async function () {
@@ -2072,22 +2148,16 @@ export function bindSettingsUI(ctrl) {
   $('#sm_recap_threshold_value').text(s.recap_threshold_hours + 'h');
 
   $('#sm_recap_now').on('click', async function () {
-    $(this).prop('disabled', true);
-    setStatusMessage('Generating recap...');
-    try {
+    await panelJob(this, 'Recap generation', 'Generating recap...', async (left) => {
       const recap = await generateRecap();
+      if (left()) return;
       if (recap) {
         displayRecap(recap);
         setStatusMessage('Recap displayed.');
       } else {
         setStatusMessage('Recap failed.');
       }
-    } catch (err) {
-      showError('Recap generation', err);
-      setStatusMessage('');
-    } finally {
-      $(this).prop('disabled', false);
-    }
+    });
   });
 
   // ---- Catch Up -------------------------------------------------------
@@ -2452,6 +2522,7 @@ export function bindSettingsUI(ctrl) {
     });
 
   $('#sm_profiles_regenerate').on('click', async function () {
+    if (isCatchUpRunning()) return;
     const characterName = getSelectedCharacterName();
     if (!characterName) {
       toastr.warning('No active character - profiles need a character.', 'Smart Memory', {
@@ -2460,24 +2531,20 @@ export function bindSettingsUI(ctrl) {
       });
       return;
     }
-    $(this).prop('disabled', true);
-    setStatusMessage('Generating profiles...');
-    try {
+    await panelJob(this, 'Profile generation', 'Generating profiles...', async (left) => {
       // The button always asks the model, even when nothing changed.
-      const profiles = await generateProfiles(characterName, null, true);
+      const profiles = await generateProfiles(characterName, left, true);
+      if (left()) return;
       if (profiles) {
         injectProfiles(characterName);
+        maybeInjectUnified();
         updateProfilesUI(profiles);
+        updateTokenDisplay();
         setStatusMessage('Profiles updated.');
       } else {
         setStatusMessage('Profile generation returned no output.');
       }
-    } catch (err) {
-      showError('Profile generation', err);
-      setStatusMessage('');
-    } finally {
-      $(this).prop('disabled', false);
-    }
+    });
   });
 
   const $profilesBudgetVal = $('#sm_profiles_inject_budget_value');
@@ -2655,67 +2722,49 @@ export function bindSettingsUI(ctrl) {
   applyInjectionOverrideUI();
 
   $('#sm_check_continuity').on('click', async function () {
+    if (state.continuityCheckRunning) return;
     const characterName = getSelectedCharacterName();
-    $(this).prop('disabled', true);
-    setStatusMessage('Checking continuity...');
     $('#sm_continuity_result').hide().empty();
-    try {
-      const contradictions = await checkContinuity(characterName);
-      if (contradictions.length === 0) {
-        $('#sm_continuity_result')
-          .addClass('sm_continuity_clean')
-          .removeClass('sm_continuity_warn')
-          .text('No contradictions found.')
-          .show();
-        setStatusMessage('Continuity OK.');
-      } else {
-        const $result = $('#sm_continuity_result')
-          .addClass('sm_continuity_warn')
-          .removeClass('sm_continuity_clean');
-        $result.empty();
-        $result.append('<b>Contradictions found:</b>');
-        const $ul = $('<ul>');
-        contradictions.forEach((c) => $ul.append($('<li>').text(c)));
-        $result.append($ul).show();
+    await panelJob(
+      this,
+      'Continuity check',
+      'Checking continuity...',
+      async (left) => {
+        const contradictions = await checkContinuity(characterName);
+        if (left()) return;
+        showContinuityResult(contradictions);
+        if (contradictions.length === 0) {
+          setStatusMessage('Continuity OK.');
+          return;
+        }
         setStatusMessage(
           `${contradictions.length} contradiction${contradictions.length === 1 ? '' : 's'} found.`,
         );
 
         // If auto-repair is on, generate a corrective note and inject it for
-        // the next AI turn. The note is cleared automatically once that response
-        // is rendered by onCharacterMessageRendered.
-        if (extension_settings[MODULE_NAME].continuity_auto_repair) {
-          setStatusMessage('Generating repair...');
-          try {
-            const note = await generateRepair(contradictions, characterName);
-            injectRepair(note);
-            const $repairBlock = $('<div class="sm_repair_queued">');
-            $repairBlock.append($('<p>').text('Correction queued for next response:'));
-            $repairBlock.append($('<p class="sm_repair_note">').text(note));
-            const $cancel = $(
-              '<button class="menu_button sm_repair_cancel">Cancel correction</button>',
-            );
-            $cancel.on('click', () => {
-              clearRepair();
-              $repairBlock.remove();
-              setStatusMessage('Correction cancelled.');
-            });
-            $repairBlock.append($cancel);
-            $result.append($repairBlock);
-            setStatusMessage('Correction queued.');
-            toastr.info('Correction queued for next response.', 'Smart Memory');
-          } catch (repairErr) {
-            console.error('[SmartMemory] Repair generation failed:', repairErr);
-            setStatusMessage('Repair failed - see console.');
-          }
+        // the next AI turn. The note is cleared automatically once that
+        // response has been rendered.
+        if (!extension_settings[MODULE_NAME].continuity_auto_repair) return;
+        setStatusMessage('Generating repair...');
+        try {
+          const note = await generateRepair(contradictions, characterName);
+          if (left()) return;
+          injectRepair(note);
+          showQueuedRepair(note, () => {
+            clearRepair();
+            setStatusMessage('Correction cancelled.');
+          });
+          setStatusMessage('Correction queued.');
+          toastr.info('Correction queued for next response.', 'Smart Memory');
+        } catch (repairErr) {
+          console.error('[SmartMemory] Repair generation failed:', repairErr);
+          if (left()) return;
+          showQueuedRepair(null);
+          setStatusMessage('Repair failed - see console.');
         }
-      }
-    } catch (err) {
-      showError('Continuity check', err);
-      setStatusMessage('');
-    } finally {
-      $(this).prop('disabled', false);
-    }
+      },
+      'continuityCheckRunning',
+    );
   });
 
   $('#sm_about').on('click', async function () {
