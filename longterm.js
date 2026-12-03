@@ -117,6 +117,12 @@ import {
 import { splitWords } from './similarity.js';
 import { smLog } from './logging.js';
 import { chatSwitchGuard } from './pipeline-state.js';
+import {
+  readCharacterStore,
+  writeCharacterStore,
+  emptyCharacterStore,
+  characterStoreGuard,
+} from './character-store.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
 import { getSceneParticipants } from './scenes.js';
@@ -163,8 +169,7 @@ const CANDIDATE_RULES = {
  */
 export function loadCharacterMemories(characterName) {
   if (!characterName) return [];
-  const chars = extension_settings[MODULE_NAME].characters;
-  const memories = chars?.[characterName]?.memories ?? [];
+  const memories = readCharacterStore(characterName)?.memories ?? [];
   // Migrate: entries without the consolidated flag are pre-existing stable memories.
   // Entries without an importance score default to 2 (medium).
   // applyGraphDefaults is a safety net for entries that predate the one-shot
@@ -188,24 +193,14 @@ export function loadCharacterMemories(characterName) {
 }
 
 /**
- * Persists the memory array for a character into extension_settings.
- * Caller must call saveSettingsDebounced() afterwards.
+ * Stores the memory array for a character. The entity registry and the other
+ * data kept alongside (canon, relationship history) are not touched.
  * @param {string} characterName
  * @param {Array<{type: string, content: string, ts: number}>} memories
  */
 export function saveCharacterMemories(characterName, memories) {
   if (!characterName || !Array.isArray(memories)) return;
-  if (!extension_settings[MODULE_NAME].characters) {
-    extension_settings[MODULE_NAME].characters = {};
-  }
-  // Spread the existing character object so the entity registry and any other
-  // fields stored alongside memories (e.g. entities, canon) are preserved.
-  const existing = extension_settings[MODULE_NAME].characters[characterName] ?? {};
-  extension_settings[MODULE_NAME].characters[characterName] = {
-    ...existing,
-    memories,
-    lastUpdated: Date.now(),
-  };
+  writeCharacterStore(characterName, { memories, lastUpdated: Date.now() });
 }
 
 /**
@@ -229,15 +224,12 @@ export async function deleteCharacterMemory(characterName, memoryId) {
 }
 
 /**
- * Removes all stored memories for a character.
- * Caller must call saveSettingsDebounced() afterwards.
+ * Removes everything stored for a character in the store in use: memories
+ * and the data kept alongside them.
  * @param {string} characterName
  */
 export function clearCharacterMemories(characterName) {
-  if (!characterName) return;
-  if (extension_settings[MODULE_NAME].characters?.[characterName]) {
-    delete extension_settings[MODULE_NAME].characters[characterName];
-  }
+  emptyCharacterStore(characterName);
 }
 
 // ---- Relationship history storage ---------------------------------------
@@ -251,8 +243,7 @@ export function clearCharacterMemories(characterName) {
  */
 export function loadRelationshipHistory(characterName) {
   if (!characterName) return {};
-  const raw =
-    extension_settings[MODULE_NAME].characters?.[characterName]?.relationship_history ?? {};
+  const raw = readCharacterStore(characterName)?.relationship_history ?? {};
   // Normalize entries still in the old flat format { descriptors: string[], magnitude: string }
   // to the current per-descriptor format { descriptors: Array<{word, magnitude}> }.
   // This is a read-time safety net in case the schema migration did not run yet.
@@ -273,32 +264,22 @@ export function loadRelationshipHistory(characterName) {
 }
 
 /**
- * Persists a relationship history map for a character into extension_settings.
- * Caller must call saveSettingsDebounced() afterwards.
+ * Stores a relationship history map for a character.
  * @param {string} characterName
  * @param {Object} history - Map of "subject→target" keys to state objects.
  */
 export function saveRelationshipHistory(characterName, history) {
   if (!characterName || typeof history !== 'object') return;
-  if (!extension_settings[MODULE_NAME].characters) {
-    extension_settings[MODULE_NAME].characters = {};
-  }
-  const existing = extension_settings[MODULE_NAME].characters[characterName] ?? {};
-  extension_settings[MODULE_NAME].characters[characterName] = {
-    ...existing,
-    relationship_history: history,
-  };
+  writeCharacterStore(characterName, { relationship_history: history });
 }
 
 /**
- * Removes the relationship history for a character from extension_settings.
- * Caller must call saveSettingsDebounced() afterwards.
+ * Removes the relationship history of a character.
  * @param {string} characterName
  */
 export function clearRelationshipHistory(characterName) {
-  if (!characterName) return;
-  const char = extension_settings[MODULE_NAME].characters?.[characterName];
-  if (char) delete char.relationship_history;
+  if (!readCharacterStore(characterName)?.relationship_history) return;
+  writeCharacterStore(characterName, { relationship_history: undefined });
 }
 
 // ---- Formatting ---------------------------------------------------------
@@ -422,6 +403,10 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
     // by the time the model answers, the user may have opened another chat.
     const sourceMessages = sourceRange(getContext().chat, recentMessages);
     const sourceChatId = getCurrentChatId() ?? null;
+    // A character with a shared store is written to wherever the user is by
+    // then. One who keeps their memories per chat is not: these memories
+    // belong to this chat's store and to no other.
+    const storeMoved = characterStoreGuard(characterName);
 
     const existingMemories = loadCharacterMemories(characterName);
     // What the list looked like when this pass loaded it, so that edits made
@@ -606,6 +591,7 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
               updatedAt: Date.now(),
             };
           }
+          if (storeMoved()) return 0;
           saveRelationshipHistory(characterName, relHistory);
           smLog(`[SmartMemory] Relationship deltas applied: ${deltas.length} pair(s)`);
         }
@@ -617,6 +603,7 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
     // Resolve entity names to ids for any new memories that carried
     // _raw_entity_names through the pipeline. The entity registry is loaded,
     // updated in place, then persisted alongside the memories.
+    if (storeMoved()) return 0;
     const entityRegistry = loadCharacterEntityRegistry(characterName);
     if (linkEntities(finalActive, messageIndex, entityRegistry)) {
       saveCharacterEntityRegistry(characterName, entityRegistry);
@@ -695,6 +682,8 @@ export async function consolidateMemories(characterName, force = false) {
       sourceChat: true,
     },
     force,
+    // Stops before saving if the character's store is another one by then.
+    characterStoreGuard(characterName),
   );
 }
 

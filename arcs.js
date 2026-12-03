@@ -75,6 +75,11 @@ import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
 import { reportTierTrimStats } from './trim-stats.js';
 import { chatSwitchGuard } from './pipeline-state.js';
+import {
+  keepsMemoriesPerChat,
+  readCharacterStore,
+  writeCharacterStore,
+} from './character-store.js';
 
 // ---- Deduplication ------------------------------------------------------
 
@@ -313,8 +318,11 @@ export async function clearArcSummaries() {
  * @returns {Array<{content: string, ts: number, persistent: true}>}
  */
 export function loadPersistentArcs(characterName) {
-  if (!characterName) return [];
-  return extension_settings[MODULE_NAME]?.characters?.[characterName]?.persistent_arcs ?? [];
+  // A character that keeps their memories per chat carries nothing from one
+  // chat into another, so there is nothing to merge in. A pin stays on the
+  // arc in the chat's own list.
+  if (!characterName || keepsMemoriesPerChat(characterName)) return [];
+  return readCharacterStore(characterName)?.persistent_arcs ?? [];
 }
 
 /**
@@ -323,13 +331,8 @@ export function loadPersistentArcs(characterName) {
  * @param {Array<{content: string, ts: number, persistent: true}>} arcs
  */
 export function savePersistentArcs(characterName, arcs) {
-  if (!characterName) return;
-  if (!extension_settings[MODULE_NAME]) extension_settings[MODULE_NAME] = {};
-  if (!extension_settings[MODULE_NAME].characters) extension_settings[MODULE_NAME].characters = {};
-  if (!extension_settings[MODULE_NAME].characters[characterName])
-    extension_settings[MODULE_NAME].characters[characterName] = {};
-  extension_settings[MODULE_NAME].characters[characterName].persistent_arcs = arcs;
-  saveSettingsDebounced();
+  if (!characterName || keepsMemoriesPerChat(characterName)) return;
+  writeCharacterStore(characterName, { persistent_arcs: arcs });
 }
 
 /**

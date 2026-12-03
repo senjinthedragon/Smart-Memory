@@ -47,7 +47,6 @@ import {
   setExtensionPrompt,
   extension_prompt_types,
   extension_prompt_roles,
-  saveSettingsDebounced,
 } from '../../../../script.js';
 import { getContext, extension_settings } from '../../../extensions.js';
 import {
@@ -72,6 +71,7 @@ import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
 import { reportTierTrimStats } from './trim-stats.js';
 import { sourceRange } from './memory-utils.js';
+import { readCharacterStore, writeCharacterStore, characterStoreGuard } from './character-store.js';
 
 // ---- Per-chat budget override -----------------------------------------------
 
@@ -171,8 +171,7 @@ export function isEpistemicEnabled() {
  * @returns {Array<Object>}
  */
 export function loadEpistemicKnowledge(characterName) {
-  if (!characterName) return [];
-  return extension_settings[MODULE_NAME]?.characters?.[characterName]?.epistemic_knowledge ?? [];
+  return readCharacterStore(characterName)?.epistemic_knowledge ?? [];
 }
 
 /**
@@ -184,11 +183,7 @@ export function loadEpistemicKnowledge(characterName) {
  */
 export function saveEpistemicKnowledge(characterName, entries) {
   if (!characterName || !Array.isArray(entries)) return;
-  const s = extension_settings[MODULE_NAME];
-  if (!s.characters) s.characters = {};
-  const existing = s.characters[characterName] ?? {};
-  s.characters[characterName] = { ...existing, epistemic_knowledge: entries };
-  saveSettingsDebounced();
+  writeCharacterStore(characterName, { epistemic_knowledge: entries });
 }
 
 /**
@@ -198,11 +193,8 @@ export function saveEpistemicKnowledge(characterName, entries) {
  * @param {string} characterName
  */
 export function clearEpistemicKnowledge(characterName) {
-  if (!characterName) return;
-  const s = extension_settings[MODULE_NAME];
-  if (!s.characters?.[characterName]) return;
-  s.characters[characterName].epistemic_knowledge = [];
-  saveSettingsDebounced();
+  if (!readCharacterStore(characterName)) return;
+  writeCharacterStore(characterName, { epistemic_knowledge: [] });
 }
 
 // ---- Deduplication ----------------------------------------------------------
@@ -286,6 +278,7 @@ export async function extractEpistemicKnowledge(
     // Load existing entries before building the prompt so they can be passed
     // in for supersession checking. The model outputs [retire] <n> lines for
     // any existing entry it determines the scene has resolved or contradicted.
+    const storeMoved = characterStoreGuard(characterName);
     const existing = loadEpistemicKnowledge(characterName);
 
     const prompt = buildEpistemicExtractionPrompt(chatExcerpt, participants, existing);
@@ -354,6 +347,7 @@ export async function extractEpistemicKnowledge(
       return 0;
     }
 
+    if (storeMoved()) return 0;
     saveEpistemicKnowledge(characterName, [...survivingExisting, ...newEntries]);
     smLog(
       `[SmartMemory] Epistemic: added ${newEntries.length} new entries, retired ${retiredCount} for "${characterName}".`,

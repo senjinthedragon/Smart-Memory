@@ -23,6 +23,7 @@
  * bindMemorizeChat  - Memorize Chat and its Cancel
  * bindClearChat     - Forget This Chat
  * bindReadOnly      - Fresh Start and the read-only switch
+ * bindPerChatMemories - the "separate memories in every chat" switch of the character shown
  * bindMemoryGraph   - the memory graph button
  * bindContinuity    - continuity checker: settings and Check Now
  */
@@ -46,8 +47,9 @@ import { startReadOnly, endReadOnly } from './read-only.js';
 import { injectSceneHistory, clearSceneHistory } from './scenes.js';
 import { injectArcs, clearArcs, clearArcSummaries } from './arcs.js';
 import { checkContinuity, generateRepair, injectRepair, clearRepair } from './continuity.js';
-import { clearCanon } from './canon.js';
-import { clearSessionEntityRegistry } from './graph-migration.js';
+import { clearCanon, injectCanon } from './canon.js';
+import { keepsMemoriesPerChat, setMemoriesPerChat } from './character-store.js';
+import { clearSessionEntityRegistry, ensureCharacterMigrated } from './graph-migration.js';
 import { clearStateLedger, injectStateLedger } from './state-ledger.js';
 import { injectProfiles, clearProfiles } from './profiles.js';
 import { maybeInjectUnified } from './unified-inject.js';
@@ -68,6 +70,7 @@ import {
 import {
   setStatusMessage,
   updateReadOnlyUI,
+  updatePerChatUI,
   updateTokenDisplay,
   showContinuityResult,
   showQueuedRepair,
@@ -306,6 +309,54 @@ export function bindReadOnly() {
     await injectMemories(getSelectedCharacterName());
     await injectSessionMemories();
     updateSessionUI();
+  });
+}
+
+/**
+ * Binds the "separate memories in every chat" switch. It belongs to the
+ * character the panel shows: their long-term data is then read from and
+ * written to the open chat instead of the store all their chats share
+ * (character-store.js).
+ */
+export function bindPerChatMemories() {
+  $('#sm_per_chat_memories').on('change', async function () {
+    const characterName = getSelectedCharacterName();
+    const perChat = $(this).prop('checked');
+    // Memory work that has loaded this character's memories stops before it
+    // saves them into the other store, so its results would be thrown away.
+    if (!characterName || isCatchUpRunning() || state.consolidationRunning) {
+      updatePerChatUI();
+      return;
+    }
+
+    setMemoriesPerChat(characterName, perChat);
+    // The store now in use may be older than the current format.
+    ensureCharacterMigrated(characterName);
+
+    // Everything that comes from the character's store is read again: what
+    // goes into the prompt, and what the panel lists.
+    injectCanon(characterName);
+    await injectMemories(characterName);
+    if (getSelectedCharacterName() !== characterName) return;
+    injectRelationshipHistory(characterName);
+    injectEpistemicKnowledge(characterName, characterName);
+    maybeInjectUnified();
+    updateLongTermUI(characterName);
+    updateRelationshipHistoryUI(characterName);
+    updateEpistemicUI(characterName);
+    updateCanonUI(characterName);
+    updateEntityPanel(characterName);
+    updatePerChatUI();
+    updateTokenDisplay();
+
+    const count = loadCharacterMemories(characterName).filter((m) => !m.superseded_by).length;
+    toastr.info(
+      keepsMemoriesPerChat(characterName)
+        ? `${characterName} now keeps separate memories in every chat. This chat has ${count} of its own.`
+        : `${characterName} shares one set of memories between all chats again.`,
+      'Smart Memory',
+      { timeOut: 6000, positionClass: 'toast-bottom-right', escapeHtml: true },
+    );
   });
 }
 

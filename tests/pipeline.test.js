@@ -43,6 +43,7 @@ import { SlashCommandParser } from './st-stub/slash-commands/SlashCommandParser.
 import { state, getChatCharacters } from '../pipeline-state.js';
 import { runMemorizeChat, cancelMemorizeChat, isMemorizeRunning } from '../memorize.js';
 import { startReadOnly, endReadOnly } from '../read-only.js';
+import { keepsMemoriesPerChat, setMemoriesPerChat } from '../character-store.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1093,6 +1094,7 @@ function learnElsewhere() {
     ...memories[0],
     id: 'elsewhere',
     content: 'Elara sold the forge and went to sea.',
+    source_chat_id: 'another-chat',
   });
   saveCharacterMemories('Elara', memories);
 }
@@ -1180,4 +1182,118 @@ test('chat load: profiles are not rewritten in read-only mode', async () => {
   await reopenChat();
 
   assert.deepEqual(tasks(model), []);
+});
+
+// ---- Separate memories in every chat -------------------------------------------
+
+/** Opens another chat with the same character, the way a narrator card is used. */
+async function otherChatSameCharacter() {
+  host.chatId = 'chat-2';
+  host.chat = makeChat(['A different story begins.', 'Elara has never seen this place.']);
+  host.chatMetadata = {};
+  await eventSource.emit('CHAT_CHANGED');
+  await sleep(CHAT_CHANGE_WAIT);
+}
+
+const sharedMemoriesOf = (name) =>
+  host.extension_settings[MODULE_NAME].characters?.[name]?.memories;
+const ownMemoriesOf = (name) => host.chatMetadata[META_KEY]?.characters?.[name]?.memories;
+
+test('per chat: a turn stores what the character learns in the chat, not in the shared store', async () => {
+  await openChat(OPENING);
+  setMemoriesPerChat('Elara', true);
+  scriptedModel(ANSWERS);
+
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+
+  assert.equal(ownMemoriesOf('Elara').length, 2);
+  assert.deepEqual(sharedMemoriesOf('Elara') ?? [], []);
+  assert.ok(host.prompts[PROMPT_KEY_LONG].value.includes('Port Varen'));
+  assert.ok(host.chatMetadata[META_KEY].characters.Elara.relationship_history['Elara→User']);
+
+  await otherChatSameCharacter();
+
+  assert.deepEqual(loadCharacterMemories('Elara'), []);
+  assert.ok(!(host.prompts[PROMPT_KEY_LONG]?.value ?? '').includes('Port Varen'));
+});
+
+test('per chat: an extraction that ends in another chat with the same character stores nothing there', async () => {
+  await openChat(OPENING);
+  setMemoriesPerChat('Elara', true);
+  scriptedModel({
+    ...ANSWERS,
+    longterm: async () => {
+      await otherChatSameCharacter();
+      return ANSWERS.longterm;
+    },
+  });
+
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+
+  assert.equal(host.chatId, 'chat-2');
+  assert.deepEqual(
+    loadCharacterMemories('Elara'),
+    [],
+    'the other story got none of these memories',
+  );
+  assert.deepEqual(sharedMemoriesOf('Elara') ?? [], []);
+  assert.ok(!(host.prompts[PROMPT_KEY_LONG]?.value ?? '').includes('Port Varen'));
+});
+
+test('shared: an extraction that ends after a chat switch is still stored for the character', async () => {
+  await openChat(OPENING);
+  scriptedModel({
+    ...ANSWERS,
+    longterm: async () => {
+      await otherChatSameCharacter();
+      return ANSWERS.longterm;
+    },
+  });
+
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+
+  assert.equal(loadCharacterMemories('Elara').length, 2);
+});
+
+test('panel: the per-chat switch gives the chat its own memories and takes the rest out of the prompt', async () => {
+  await openChat(OPENING);
+  scriptedModel(ANSWERS);
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+  learnElsewhere();
+  assert.equal(loadCharacterMemories('Elara').length, 3);
+
+  // The fake checkbox reads as checked.
+  await trigger('#sm_per_chat_memories', 'change');
+
+  assert.equal(keepsMemoriesPerChat('Elara'), true);
+  const contents = loadCharacterMemories('Elara').map((m) => m.content);
+  assert.equal(contents.length, 2, 'the two memories learned in this chat');
+  assert.ok(!contents.some((text) => text.includes('went to sea')));
+  assert.equal(sharedMemoriesOf('Elara').length, 3, 'the shared store keeps everything');
+  assert.ok(host.prompts[PROMPT_KEY_LONG].value.includes('Port Varen'));
+
+  setMemoriesPerChat('Elara', false);
+  assert.equal(loadCharacterMemories('Elara').length, 3);
+});
+
+test('panel: the per-chat switch is refused while a memory pass is running', async () => {
+  await openChat(OPENING);
+  let duringPass;
+  scriptedModel({
+    ...ANSWERS,
+    longterm: async () => {
+      await trigger('#sm_per_chat_memories', 'change');
+      duringPass = keepsMemoriesPerChat('Elara');
+      return ANSWERS.longterm;
+    },
+  });
+
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+
+  assert.equal(duringPass, false);
+  assert.equal(
+    sharedMemoriesOf('Elara').length,
+    2,
+    'the pass finished into the store it started with',
+  );
 });

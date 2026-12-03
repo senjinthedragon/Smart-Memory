@@ -364,6 +364,21 @@ You can toggle read-only on and off multiple times in the same chat; each window
 
 **Using read-only with checkpoints and branches:** SillyTavern's checkpoint and branch features save the chat up to a specific point as a new file. Smart Memory's long-term memories are shared across all chats with the same character - they do not roll back if you switch to an older checkpoint or branch. If you plan to explore alternative story paths this way, enable read-only mode first. Smart Memory will warn you with a notification if you create a checkpoint or branch without it active.
 
+### Separate Memories in Every Chat
+
+Normally a character has one set of memories, and every chat with that character shares it. That is what you want for a companion who should remember you from one chat to the next. It is not what you want for a narrator or game master card that you use for many unrelated stories: there, one story's facts end up in the next.
+
+Tick **Separate memories in every chat** (below Read-only mode) to change this for the character the panel is showing. In a group chat that is the character selected at the top of the panel.
+
+- The character then keeps a separate set in every chat: long-term memories, relationship history, Perspectives & Secrets, canon and entities.
+- A chat starts with the memories the character learned in that chat. A new chat starts empty.
+- Relationship history, Perspectives & Secrets and canon cannot be sorted by chat afterwards, so they start empty and fill up again as the story goes on. **Memorize Chat** rebuilds all of it from the chat's messages if you do not want to wait.
+- Pinned story arcs are no longer carried into the character's other chats.
+- The shared memories are not deleted. Untick the box and they are back. What the character learned while the box was ticked stays with those chats.
+- **Fresh Start** and **Clear** then only empty the memories of the open chat.
+
+The setting is per character. Other characters keep sharing their memories between chats.
+
 ### Per-tier Extract Buttons
 
 Each memory tier has its own **Extract Now** or **Extract** button that processes a recent window of messages - not the full chat. Useful for pulling in the latest exchanges outside the automatic schedule.
@@ -765,6 +780,8 @@ Not required reading for using the extension. The [architecture diagram](https:/
 
 - **[ravenrevenge](https://github.com/ravenrevenge)** - identified the mobile overlay rendering issue and had the `<dialog>`-based fix ready before it was independently implemented
 - **[Avinash99b](https://github.com/Avinash99b)** - tracked down that SillyTavern's prompt-only dry runs were being mistaken for real generations, which made memory passes skip turns; that a failed memory call still moved the extraction position past messages it had not read, and that deleting messages left it pointing past the end of the chat; and that group ids were compared in a way that could miss the group
+- **[Maison1234](https://github.com/Maison1234)** - asked for memories that stay with one story when the same narrator card is used for many, which became the "Separate memories in every chat" switch
+- **[Doublesubwalfas](https://github.com/Doublesubwalfas)** and **[badiyee85](https://github.com/badiyee85)** - both built a per-chat memory scope of their own (in the lite-Smart-Memory fork and in a pull request) before this one existed
 
 ---
 

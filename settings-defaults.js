@@ -240,8 +240,13 @@ export const defaultSettings = {
   // in the system prompt or other card fields without needing this toggle.
   macros_enabled: false,
 
-  // Per-character memory storage (populated at runtime by longterm.js)
+  // Per-character memory storage, shared by all chats with that character
+  // (read and written through character-store.js)
   characters: {},
+
+  // Names of characters that keep their memories separate in every chat
+  // instead: their data sits in each chat's own metadata (character-store.js).
+  per_chat_characters: [],
 };
 
 // ---- Settings loading and migration -------------------------------------

@@ -45,6 +45,7 @@
  * initTooltips            - wires up the floating tooltip on .sm-info elements
  * updateEmbeddingNotice   - shows/hides the embedding inactive notice
  * updateReadOnlyUI        - syncs the read-only checkbox and body class
+ * updatePerChatUI         - syncs the "separate memories in every chat" checkbox with the character shown
  */
 
 import { extension_prompts } from '../../../../script.js';
@@ -65,6 +66,7 @@ import {
 } from './constants.js';
 import { loadCharacterMemories } from './longterm.js';
 import { loadCanon } from './canon.js';
+import { keepsMemoriesPerChat } from './character-store.js';
 import { loadProfiles } from './profiles.js';
 import { getSelectedCharacterName, getCurrentGroup } from './pipeline-state.js';
 import { getUnifiedTierBreakdown } from './unified-inject.js';
@@ -660,4 +662,17 @@ export function updateEmbeddingNotice() {
 export function updateReadOnlyUI(readOnly) {
   $('#sm_read_only').prop('checked', !!readOnly);
   $('body').toggleClass('sm-read-only', !!readOnly);
+}
+
+/**
+ * Syncs the "separate memories in every chat" checkbox with the character
+ * the panel is showing. The setting belongs to a character, so the box is
+ * off and cannot be used while no character is shown.
+ */
+export function updatePerChatUI() {
+  const characterName = getSelectedCharacterName();
+  $('#sm_per_chat_memories')
+    .prop('checked', keepsMemoriesPerChat(characterName))
+    .prop('disabled', !characterName);
+  $('#sm_per_chat_name').text(characterName || 'this character');
 }

@@ -38,7 +38,6 @@ import {
   setExtensionPrompt,
   extension_prompt_types,
   extension_prompt_roles,
-  saveSettingsDebounced,
 } from '../../../../script.js';
 import { generateMemoryExtract } from './generate.js';
 import { extension_settings } from '../../../extensions.js';
@@ -46,6 +45,7 @@ import { estimateTokens, MODULE_NAME, PROMPT_KEY_CANON } from './constants.js';
 import { fillTemplate } from './parsers.js';
 import { buildCanonSummaryPrompt } from './prompts.js';
 import { loadCharacterMemories } from './longterm.js';
+import { readCharacterStore, writeCharacterStore, characterStoreGuard } from './character-store.js';
 import { loadArcSummaries } from './arcs.js';
 import { smLog } from './logging.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
@@ -60,8 +60,7 @@ import { reportTierTrimStats } from './trim-stats.js';
  * @returns {{text: string, ts: number}|null}
  */
 export function loadCanon(characterName) {
-  if (!characterName) return null;
-  return extension_settings[MODULE_NAME]?.characters?.[characterName]?.canon ?? null;
+  return readCharacterStore(characterName)?.canon ?? null;
 }
 
 /**
@@ -74,15 +73,7 @@ export function loadCanon(characterName) {
  */
 export function saveCanon(characterName, text) {
   if (!characterName || !text) return;
-  if (!extension_settings[MODULE_NAME].characters) {
-    extension_settings[MODULE_NAME].characters = {};
-  }
-  const existing = extension_settings[MODULE_NAME].characters[characterName] ?? {};
-  extension_settings[MODULE_NAME].characters[characterName] = {
-    ...existing,
-    canon: { text, ts: Date.now() },
-  };
-  saveSettingsDebounced();
+  writeCharacterStore(characterName, { canon: { text, ts: Date.now() } });
 }
 
 /**
@@ -92,10 +83,8 @@ export function saveCanon(characterName, text) {
  */
 export function clearCanon(characterName) {
   if (!characterName) return;
-  const char = extension_settings[MODULE_NAME]?.characters?.[characterName];
-  if (char) {
-    delete char.canon;
-    saveSettingsDebounced();
+  if (readCharacterStore(characterName)?.canon) {
+    writeCharacterStore(characterName, { canon: undefined });
   }
   setExtensionPrompt(PROMPT_KEY_CANON, '', extension_prompt_types.NONE, 0);
   invalidateUnifiedCache(PROMPT_KEY_CANON);
@@ -134,12 +123,14 @@ export async function generateCanon(characterName) {
   const arcTexts = arcSummaries.map((s) => s.summary);
   const prompt = buildCanonSummaryPrompt(characterName, arcTexts, memoriesText);
 
+  const storeMoved = characterStoreGuard(characterName);
   const response = await generateMemoryExtract(prompt, {
     responseLength: settings.canon_response_length ?? 600,
     task: 'canon',
   });
 
-  if (!response?.trim()) return null;
+  // Written from this chat's memories: not for the store of another chat.
+  if (!response?.trim() || storeMoved()) return null;
 
   const text = response.trim();
   saveCanon(characterName, text);

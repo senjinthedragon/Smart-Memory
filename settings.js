@@ -65,7 +65,7 @@ import {
   updateCanonUI,
   updateProfilesUI,
 } from './ui-story.js';
-import { updateReadOnlyUI, updateTokenDisplay } from './ui.js';
+import { updateReadOnlyUI, updatePerChatUI, updateTokenDisplay } from './ui.js';
 import { bindModelSource, bindEmbeddings } from './settings-sources.js';
 import { bindModelTest } from './settings-model-test.js';
 import {
@@ -88,6 +88,7 @@ import {
   bindMemorizeChat,
   bindClearChat,
   bindReadOnly,
+  bindPerChatMemories,
   bindMemoryGraph,
   bindContinuity,
 } from './settings-chat.js';
@@ -241,6 +242,7 @@ export function bindSettingsUI(ctrl) {
     updateEpistemicUI(state.selectedGroupCharacter);
     updateSessionUI();
     updateReadOnlyUI(isReadOnly());
+    updatePerChatUI();
     updateCanonUI(state.selectedGroupCharacter);
     updateProfilesUI(loadProfiles(state.selectedGroupCharacter));
     // Re-inject the character-specific slots so updateTokenDisplay reads
@@ -293,6 +295,7 @@ export function bindSettingsUI(ctrl) {
   bindMemorizeChat();
   bindClearChat();
   bindReadOnly();
+  bindPerChatMemories();
   bindEmbeddings(s);
   bindProfiles(s);
   bindMemoryGraph();

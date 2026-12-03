@@ -43,10 +43,14 @@
  * migrateChat_v9               - adds state_ledger map for structured entity state cards
  */
 
-import { saveSettingsDebounced } from '../../../../script.js';
 import { getContext, extension_settings } from '../../../extensions.js';
 import { MODULE_NAME, META_KEY, SCHEMA_VERSION, generateMemoryId } from './constants.js';
 import { smLog } from './logging.js';
+import {
+  readCharacterStore,
+  writeCharacterStore,
+  replaceCharacterStore,
+} from './character-store.js';
 
 // ---- Graph defaults ---------------------------------------------------------
 
@@ -99,30 +103,19 @@ export function applyGraphDefaults(mem) {
  * @returns {Array<Object>}
  */
 export function loadCharacterEntityRegistry(characterName) {
-  if (!characterName) return [];
-  return extension_settings[MODULE_NAME]?.characters?.[characterName]?.entities ?? [];
+  return readCharacterStore(characterName)?.entities ?? [];
 }
 
 /**
- * Persists the entity registry for a character into extension_settings.
- * Merges with the existing character object so the memories array and other
- * fields are not overwritten.
- *
- * Caller must call saveSettingsDebounced() afterwards if not doing so already.
+ * Stores the entity registry for a character. The memories and the other
+ * data kept alongside are not touched.
  *
  * @param {string} characterName
  * @param {Array<Object>} entities
  */
 export function saveCharacterEntityRegistry(characterName, entities) {
   if (!characterName || !Array.isArray(entities)) return;
-  if (!extension_settings[MODULE_NAME].characters) {
-    extension_settings[MODULE_NAME].characters = {};
-  }
-  const existing = extension_settings[MODULE_NAME].characters[characterName] ?? {};
-  extension_settings[MODULE_NAME].characters[characterName] = {
-    ...existing,
-    entities,
-  };
+  writeCharacterStore(characterName, { entities });
 }
 
 // ---- Entity registry: session-scoped (chatMetadata) -------------------------
@@ -856,8 +849,8 @@ function applyMigrations(container, steps) {
  * Safe to call on every chat load for the active character - it is a fast
  * no-op when the container is already up to date.
  *
- * Writes the updated container back to extension_settings and calls
- * saveSettingsDebounced() only when migration actually ran.
+ * Works on the store in use (character-store.js) and writes it back only
+ * when a migration actually ran.
  *
  * @param {string} characterName
  * @returns {boolean} True if migration ran, false if already up to date.
@@ -867,16 +860,15 @@ export function ensureCharacterMigrated(characterName) {
   const settings = extension_settings[MODULE_NAME];
   if (!settings) return false;
 
-  const charData = settings.characters?.[characterName];
+  // The store in use: the chat's own for a character that keeps their
+  // memories per chat, otherwise the shared one.
+  const charData = readCharacterStore(characterName);
   if (!charData) return false;
 
   if ((charData.schema_version ?? 0) >= SCHEMA_VERSION) return false;
 
   smLog(`[SmartMemory] Migrating character "${characterName}" to schema v${SCHEMA_VERSION}...`);
-  const migrated = applyMigrations(charData, CHARACTER_MIGRATIONS);
-  if (!settings.characters) settings.characters = {};
-  settings.characters[characterName] = migrated;
-  saveSettingsDebounced();
+  replaceCharacterStore(characterName, applyMigrations(charData, CHARACTER_MIGRATIONS));
 
   smLog(`[SmartMemory] Character "${characterName}" migration complete.`);
   return true;

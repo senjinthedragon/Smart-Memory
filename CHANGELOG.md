@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Separate memories in every chat, per character (GitHub #6).** A new
+  switch below Read-only mode makes the character the panel shows keep
+  their long-term memories, relationship history, Perspectives & Secrets,
+  canon and entities in each chat instead of in one store that all their
+  chats share. Meant for narrator cards that run unrelated stories. The
+  data sits in the chat's own metadata, so it travels with the chat file
+  and is deleted with it. A chat's store starts with the memories whose
+  recorded source is that chat, with the entities they mention; a memory
+  superseded by one from another chat is current again. The shared store
+  is not touched and is in use again when the switch is off. Pinned arcs
+  are not carried between chats for such a character. A long-term
+  extraction, consolidation, Perspectives & Secrets extraction or canon
+  generation that ends after the chat was left or the switch was flipped
+  stores nothing (`characterStoreGuard`), so one story cannot land in
+  another. All character-level storage now goes through
+  `character-store.js`. Requested by Maison1234; Doublesubwalfas and
+  badiyee85 each built a per-chat scope before this one.
 - **Thinking setting for the memory model (Ollama source).** A reasoning
   model such as Gemma 4 thinks before every answer, and on local hardware
   that thinking is most of the time a memory call takes. The new

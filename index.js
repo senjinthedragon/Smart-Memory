@@ -135,6 +135,7 @@ import {
   setStatusMessage,
   updateTokenDisplay,
   updateReadOnlyUI,
+  updatePerChatUI,
   updateEmbeddingNotice,
   setContinuityBadge,
   startActivityLoader,
@@ -385,6 +386,7 @@ async function onChatChangedImpl() {
     updateEpistemicUI(state.selectedGroupCharacter);
     updateSessionUI();
     updateReadOnlyUI(isReadOnly());
+    updatePerChatUI();
     updateCanonUI(state.selectedGroupCharacter);
     updateProfilesUI(loadProfiles(state.selectedGroupCharacter));
     updateEntityPanel(state.selectedGroupCharacter);
@@ -482,6 +484,7 @@ async function onChatChangedImpl() {
   updateRelationshipHistoryUI(characterName);
   updateEpistemicUI(characterName);
   updateReadOnlyUI(freshStart);
+  updatePerChatUI();
   updateSessionUI();
   updateScenesUI();
   updateArcsUI();
