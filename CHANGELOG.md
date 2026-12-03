@@ -414,6 +414,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or template, the macros toggle and the group member selector stored the
   new value but left the prompt as it was until a pass happened to refresh
   it. Every change in the settings panel now updates the prompt right away.
+- **Manual extraction ignored read-only mode.** With read-only on, the
+  Extract Now buttons for long-term memories, scenes and story arcs and the
+  profile Regenerate button still wrote to memory, which is what read-only
+  is there to prevent; the session one did nothing and said nothing. All
+  five now explain that read-only is on and leave memory alone.
+- **Clear Session Memories did more than it said.** It also clears the
+  entities found in the chat and their state cards. The confirmation now
+  says so, and the entity panel and token bar are refreshed afterwards.
 
 ### Changed
 

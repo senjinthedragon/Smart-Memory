@@ -212,7 +212,8 @@ export async function migrateStateLedgerKey(name, oldType, newType) {
 }
 
 /**
- * Empties the entire state ledger. Called on Fresh Start and Clear Memories.
+ * Empties the entire state ledger of the current chat. Called by Fresh Start
+ * and by Clear Session Memories.
  *
  * @returns {Promise<void>}
  */

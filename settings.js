@@ -575,6 +575,22 @@ export function bindSettingsUI(ctrl) {
     return false;
   }
 
+  /**
+   * True, with a message, when the chat is in read-only mode. Read-only
+   * promises that nothing from this chat is written to memory. The automatic
+   * pass keeps to that, and so do the buttons that extract by hand.
+   * @returns {boolean}
+   */
+  function refusedInReadOnly() {
+    if (!isFreshStart()) return false;
+    toastr.warning(
+      'This chat is in read-only mode, so nothing is extracted from it. Switch read-only off first.',
+      'Smart Memory',
+      { timeOut: 5000, positionClass: 'toast-bottom-right' },
+    );
+    return true;
+  }
+
   // Prevent section-header enable checkboxes from toggling the <details> open/closed
   // when clicked. Without this, clicking the checkbox both changes the setting and
   // collapses the section, which is never what the user intends.
@@ -1842,6 +1858,7 @@ export function bindSettingsUI(ctrl) {
 
   $('#sm_extract_now').on('click', async function () {
     if (isCatchUpRunning()) return;
+    if (refusedInReadOnly()) return;
     if (state.consolidationRunning) return;
     const characterName = getSelectedCharacterName();
     if (!characterName) return;
@@ -1976,7 +1993,7 @@ export function bindSettingsUI(ctrl) {
 
   $('#sm_extract_session_now').on('click', async function () {
     if (isCatchUpRunning()) return;
-    if (isFreshStart()) return;
+    if (refusedInReadOnly()) return;
     await panelJob(
       this,
       'Session extraction',
@@ -2002,14 +2019,22 @@ export function bindSettingsUI(ctrl) {
 
   $('#sm_clear_session').on('click', async function () {
     if (isCatchUpRunning()) return;
-    if (!(await callGenericPopup('Clear all session memories for this chat?', POPUP_TYPE.CONFIRM)))
+    if (
+      !(await callGenericPopup(
+        'Clear all session memories for this chat?\n\nThe entities found in this chat and their state cards are cleared with them.',
+        POPUP_TYPE.CONFIRM,
+      ))
+    )
       return;
     await clearSessionMemories();
     await clearSessionEntityRegistry();
     await clearStateLedger();
-    injectSessionMemories();
+    await injectSessionMemories();
     injectStateLedger();
+    maybeInjectUnified();
     updateSessionUI();
+    updateEntityPanel(getSelectedCharacterName());
+    updateTokenDisplay();
     setStatusMessage('Session memories cleared.');
   });
 
@@ -2072,6 +2097,7 @@ export function bindSettingsUI(ctrl) {
 
   $('#sm_extract_scenes_now').on('click', async function () {
     if (isCatchUpRunning()) return;
+    if (refusedInReadOnly()) return;
     await panelJob(
       this,
       'Scene extraction',
@@ -2173,6 +2199,7 @@ export function bindSettingsUI(ctrl) {
 
   $('#sm_extract_arcs_now').on('click', async function () {
     if (isCatchUpRunning()) return;
+    if (refusedInReadOnly()) return;
     await panelJob(
       this,
       'Arc extraction',
@@ -2323,8 +2350,10 @@ export function bindSettingsUI(ctrl) {
     await clearArcs();
     await clearArcSummaries();
     await clearProfiles();
-    // Epistemic knowledge is extension_settings-scoped (persists across chats)
-    // and is intentionally NOT cleared here - same reasoning as state ledger.
+    // Epistemic knowledge is kept per character in extension_settings and is
+    // intentionally NOT cleared here. The state ledger is part of this chat's
+    // metadata and is not cleared either: the confirmation above tells the
+    // user that state cards are not affected.
     await context.saveMetadata();
 
     // Clearing chatMetadata means loadAndInjectSummary will clear the slot.
@@ -2636,6 +2665,7 @@ export function bindSettingsUI(ctrl) {
 
   $('#sm_profiles_regenerate').on('click', async function () {
     if (isCatchUpRunning()) return;
+    if (refusedInReadOnly()) return;
     const characterName = getSelectedCharacterName();
     if (!characterName) {
       toastr.warning('No active character - profiles need a character.', 'Smart Memory', {

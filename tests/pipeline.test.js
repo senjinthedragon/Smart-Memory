@@ -839,3 +839,24 @@ test('panel: switching a tier off takes it out of the prompt without waiting for
 
   assert.ok(host.prompts[PROMPT_KEY_SESSION].value.length > 0, 'and back in when switched on');
 });
+
+test('panel: the manual extraction buttons do nothing in read-only mode', async () => {
+  await openChat(OPENING);
+  const calls = scriptedModel(ANSWERS);
+  host.chatMetadata[META_KEY] = { ...(host.chatMetadata[META_KEY] ?? {}), freshStart: true };
+
+  for (const button of [
+    '#sm_extract_now',
+    '#sm_extract_session_now',
+    '#sm_extract_scenes_now',
+    '#sm_extract_arcs_now',
+    '#sm_profiles_regenerate',
+  ]) {
+    await trigger(button);
+  }
+
+  // Read-only promises that nothing from this chat is written to memory.
+  assert.deepEqual(tasks(calls), []);
+  assert.equal((host.chatMetadata[META_KEY].sessionMemories ?? []).length, 0);
+  assert.equal(loadCharacterMemories('Elara').length, 0);
+});

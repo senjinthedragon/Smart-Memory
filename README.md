@@ -347,7 +347,7 @@ The **Read-only mode - protect character memories** toggle sits just below the c
 
 Use it to safely explore a risky scene before deciding whether to commit it to the character's history. Or for a completely consequence-free session where nothing changes permanently. When you turn it off, their memories are exactly as you left them before the session.
 
-While read-only is on, SillyTavern's delete-message buttons are hidden. Deleting messages would shift which part of the chat the session covers, so turn read-only off first if you need to delete something. Memorize Chat is not available either, since it does the opposite of what read-only is for.
+While read-only is on, SillyTavern's delete-message buttons are hidden. Deleting messages would shift which part of the chat the session covers, so turn read-only off first if you need to delete something. Memorize Chat, the Extract Now buttons and the profile Regenerate button are not available either, since they do the opposite of what read-only is for.
 
 When you turn read-only off, a dialog asks what to do with the session:
 
