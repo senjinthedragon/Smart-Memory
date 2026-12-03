@@ -9,9 +9,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { host, resetHost, makeChat } from './st-stub/host.mjs';
 import { scriptedModel, tasks } from './st-stub/model.mjs';
-import { MODULE_NAME, META_KEY, EXTRACTION_MAX_CHARS, PROMPT_KEY_LONG } from '../constants.js';
+import {
+  MODULE_NAME,
+  META_KEY,
+  EXTRACTION_MAX_CHARS,
+  PROMPT_KEY_LONG,
+  PROMPT_KEY_SESSION,
+} from '../constants.js';
+import { clearEmbeddingCache } from '../embeddings.js';
 import { defaultSettings } from '../settings-defaults.js';
-import { extractSessionMemories, consolidateSessionMemories } from '../session.js';
+import {
+  extractSessionMemories,
+  consolidateSessionMemories,
+  injectSessionMemories,
+} from '../session.js';
 import {
   extractAndStoreMemories,
   loadCharacterMemories,
@@ -752,6 +763,65 @@ test('the per-turn budget shift is applied at injection and never written to set
 });
 
 // ---- Call log --------------------------------------------------------------
+
+test('an injection that waits for embeddings does not overwrite the prompt of a chat opened since', async () => {
+  setup({
+    embedding_enabled: true,
+    embedding_source: 'ollama',
+    embedding_url: 'http://localhost:11434',
+    embedding_model: 'nomic-embed-text',
+  });
+  clearEmbeddingCache();
+  // An embedding server that answers when the test lets it.
+  let answer;
+  const held = new Promise((release) => (answer = release));
+  let asked;
+  const firstRequest = new Promise((resolve) => (asked = resolve));
+  globalThis.fetch = async (url, options) => {
+    asked();
+    await held;
+    const inputs = JSON.parse(options.body).input;
+    return { ok: true, json: async () => ({ embeddings: inputs.map(() => [0.1, 0.2, 0.3]) }) };
+  };
+  const memory = (id, type, content) => ({
+    id,
+    type,
+    content,
+    importance: 2,
+    ts: 1000,
+    consolidated: true,
+  });
+  host.chat = makeChat(['Tell me about the forge.', 'Elara smiles.']);
+  host.chatMetadata = {
+    [META_KEY]: { sessionMemories: [memory('s-1', 'detail', 'The forge is dim.')] },
+  };
+  saveCharacterMemories('Elara', [memory('e-1', 'fact', 'Elara grew up near Port Varen.')]);
+  saveCharacterMemories('Kael', [memory('k-1', 'fact', 'Kael is a harbour pilot.')]);
+
+  // The injection after a pass: it scores the memories against the last turn
+  // and waits for the embedding of that turn.
+  const afterPass = Promise.all([injectMemories('Elara', true), injectSessionMemories(true)]);
+  await firstRequest;
+
+  // Meanwhile the user opens Kael's chat, and its injections are restored.
+  host.name2 = 'Kael';
+  host.chatId = 'chat-2';
+  host.chat = makeChat(['Hello Kael.', 'Kael nods.'], { char: 'Kael' });
+  host.chatMetadata = {
+    [META_KEY]: { sessionMemories: [memory('s-2', 'detail', 'The pier is wet.')] },
+  };
+  await injectMemories('Kael');
+  await injectSessionMemories();
+
+  answer();
+  await afterPass;
+  delete globalThis.fetch;
+
+  assert.match(host.prompts[PROMPT_KEY_LONG].value, /Kael is a harbour pilot/);
+  assert.doesNotMatch(host.prompts[PROMPT_KEY_LONG].value, /Port Varen/);
+  assert.match(host.prompts[PROMPT_KEY_SESSION].value, /The pier is wet/);
+  assert.doesNotMatch(host.prompts[PROMPT_KEY_SESSION].value, /forge/);
+});
 
 test('every model call is recorded with its task label', async () => {
   setup({ relationships_enabled: false });

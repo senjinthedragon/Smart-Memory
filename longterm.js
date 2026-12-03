@@ -116,6 +116,7 @@ import {
 } from './memory-tier.js';
 import { splitWords } from './similarity.js';
 import { smLog } from './logging.js';
+import { chatSwitchGuard } from './pipeline-state.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
 import { getSceneParticipants } from './scenes.js';
@@ -765,6 +766,7 @@ export async function injectMemories(characterName, updateTelemetry = false) {
   if (updateTelemetry) {
     // Post-extraction path: we have a fresh AI response to extract entity
     // mentions from. Build turn context for the hybrid scorer.
+    const chatChanged = chatSwitchGuard();
     const context = getContext();
     const lastMessages = (context.chat ?? []).slice(-2);
     const turnMentions = extractTurnEntityMentions(lastMessages);
@@ -782,6 +784,10 @@ export async function injectMemories(characterName, updateTelemetry = false) {
       w5: getHardwareProfile() === 'b' ? 0.6 : 0.2,
       recentText: recentTextForScorer,
     });
+    // The scorer waits for the embedding server. If the chat was left in
+    // that time, the prompt belongs to the chat opened since: its own
+    // injection has run or is about to, and must not be overwritten.
+    if (chatChanged()) return;
   } else {
     trimmed = prioritizeMemories(memories);
   }

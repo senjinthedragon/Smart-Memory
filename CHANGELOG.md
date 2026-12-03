@@ -45,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   roleplay tune went from 18 of 48 to 42 of 48. When the model gives no
   usable answer, a near-duplicate counts as a repeat. Duplicates already
   stored are merged by consolidation as before.
+- **A chat switch right after a memory pass could leave the previous chat's
+  memories in the prompt.** When a pass finishes, the long-term and session
+  memories are ranked against the last turn, which waits for the embedding
+  server. If another chat was opened in that moment, the ranking finished
+  afterwards and wrote the previous chat's memories into the prompt of the
+  new one, where they stayed until the next refresh. Stored memories were
+  not affected. The injection now stops when the chat has been left.
 - **Consolidation gave every memory a new identity.** When a batch of new
   memories was consolidated, each line of the model's answer was stored as a
   brand-new memory, also when it was one of the batch's memories returned

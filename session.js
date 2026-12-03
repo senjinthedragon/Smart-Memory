@@ -89,6 +89,7 @@ import {
   consolidateTier,
 } from './memory-tier.js';
 import { smLog } from './logging.js';
+import { chatSwitchGuard } from './pipeline-state.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
 import { reportTierTrimStats } from './trim-stats.js';
@@ -520,6 +521,7 @@ export async function injectSessionMemories(updateTelemetry = false) {
 
   let trimmed;
   if (updateTelemetry) {
+    const chatChanged = chatSwitchGuard();
     const context = getContext();
     const lastMessages = (context.chat ?? []).slice(-2);
     const turnMentions = extractTurnEntityMentions(lastMessages);
@@ -530,6 +532,8 @@ export async function injectSessionMemories(updateTelemetry = false) {
       lastTurnText: lastMessages[lastMessages.length - 1]?.mes ?? '',
       w5: getHardwareProfile() === 'b' ? 0.6 : 0.2,
     });
+    // See injectMemories: the prompt now belongs to the chat opened since.
+    if (chatChanged()) return;
   } else {
     trimmed = prioritizeMemories(memories);
   }
