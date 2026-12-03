@@ -188,7 +188,6 @@ export const defaultSettings = {
   // Short-term (compaction)
   compaction_enabled: true,
   compaction_threshold: 80,
-  compaction_keep_recent: 10,
   compaction_response_length: 2000,
   compaction_position: extension_prompt_types.IN_PROMPT,
   compaction_depth: 0,
