@@ -79,6 +79,7 @@ import {
   snapshotForUserEdits,
   carryOverUserEdits,
   getInjectBudget,
+  sourceRange,
 } from './memory-utils.js';
 import { generateTriggersForMemories } from './triggers.js';
 import { smLog } from './logging.js';
@@ -300,6 +301,10 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
 
     if (!chatHistory.trim()) return 0;
 
+    // Where these messages sit in the chat. Read before the model call, while
+    // the chat they came from is certainly the one that is open.
+    const sourceMessages = sourceRange(getContext().chat, recentMessages);
+
     const existingAll = loadSessionMemories();
     // What the list looked like when this pass loaded it, so that edits made
     // in the panel while the model is working are not overwritten at save.
@@ -349,12 +354,8 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
 
     // Tag each new memory with the source message range so users can jump back
     // to the passage that prompted the extraction.
-    const context = getContext();
-    const chatLen = context.chat?.length ?? 1;
-    const windowEnd = Math.max(0, chatLen - 2);
-    const windowStart = Math.max(0, windowEnd - recentMessages.length + 1);
-    for (const mem of incoming) {
-      mem.source_messages = [[windowStart, windowEnd]];
+    if (sourceMessages) {
+      for (const mem of incoming) mem.source_messages = [sourceMessages];
     }
 
     const max = settings.session_max_memories ?? 30;
@@ -364,7 +365,11 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
     // Apply supersession links. For each candidate that supersedes an existing
     // memory: mark the old memory as retired (superseded_by + valid_to) and
     // link the new memory back to it (supersedes + valid_from).
-    const messageIndex = Math.max(0, chatLen - 1);
+    // The point in the chat where the change was read: the last message of
+    // this pass's window, or the end of the chat when the window is unknown.
+    const messageIndex = sourceMessages
+      ? sourceMessages[1]
+      : Math.max(0, (getContext().chat?.length ?? 1) - 1);
 
     const newlyRetiredIds = new Set();
     for (const [candText, oldId] of supersessionMap) {

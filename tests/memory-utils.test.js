@@ -13,6 +13,7 @@ import {
   reconcileTypeEntries,
   selectProtectedMemories,
   setPassTurnType,
+  sourceRange,
   snapshotForUserEdits,
   sortByTimeline,
   trimByPriority,
@@ -442,4 +443,22 @@ test('getInjectBudget shifts by turn type during a pass and leaves settings alon
   }
   assert.deepEqual(settings, before);
   assert.equal(getInjectBudget('session', settings), 400);
+});
+
+test('sourceRange reports where the messages sit, wherever in the chat that is', () => {
+  const chat = Array.from({ length: 12 }, (_, i) => ({ mes: `message ${i}` }));
+
+  // The tail of the chat, a chunk from the middle, and a filtered selection.
+  assert.deepEqual(sourceRange(chat, chat.slice(8)), [8, 11]);
+  assert.deepEqual(sourceRange(chat, chat.slice(3, 7)), [3, 6]);
+  assert.deepEqual(sourceRange(chat, [chat[2], chat[5], chat[9]]), [2, 9]);
+});
+
+test('sourceRange returns null for messages that are not in the chat', () => {
+  const chat = [{ mes: 'one' }, { mes: 'two' }];
+
+  // Copies are not the chat's own objects, and neither are another chat's messages.
+  assert.equal(sourceRange(chat, [{ mes: 'one' }]), null);
+  assert.equal(sourceRange(chat, []), null);
+  assert.equal(sourceRange(undefined, [chat[0]]), null);
 });

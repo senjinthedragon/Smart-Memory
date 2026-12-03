@@ -99,6 +99,7 @@ import {
   snapshotForUserEdits,
   carryOverUserEdits,
   getInjectBudget,
+  sourceRange,
 } from './memory-utils.js';
 import { generateTriggersForMemories } from './triggers.js';
 import { batchVerify, getEmbeddingBatch, getHardwareProfile } from './embeddings.js';
@@ -457,6 +458,11 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
 
     if (!chatHistory.trim()) return 0;
 
+    // Where these messages sit in the chat, and which chat that is. Read now:
+    // by the time the model answers, the user may have opened another chat.
+    const sourceMessages = sourceRange(getContext().chat, recentMessages);
+    const sourceChatId = getCurrentChatId() ?? null;
+
     const existingMemories = loadCharacterMemories(characterName);
     // What the list looked like when this pass loaded it, so that edits made
     // in the panel while the model is working are not overwritten at save.
@@ -512,17 +518,11 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
 
     // Tag each new memory with the source message range and chat ID so users
     // can jump back to the passage that prompted the extraction.
-    const context = getContext();
-    const chatLen = context.chat?.length ?? 1;
-    // Window ends one before the last message (last AI turn is excluded from extraction).
-    const windowEnd = Math.max(0, chatLen - 2);
-    const windowStart = Math.max(0, windowEnd - recentMessages.length + 1);
-    const sourceChatId = getCurrentChatId() ?? null;
     // Derive the characters present in this extraction window so the injection
     // path can downgrade memories the responding character did not witness.
     const witnessedBy = getSceneParticipants(recentMessages);
     for (const mem of newMemories) {
-      mem.source_messages = [[windowStart, windowEnd]];
+      if (sourceMessages) mem.source_messages = [sourceMessages];
       mem.source_chat_id = sourceChatId;
       mem.witnessed_by = witnessedBy;
     }
@@ -538,7 +538,11 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
     // Apply supersession links. For each candidate that supersedes an existing
     // memory: mark the old memory as retired (superseded_by + valid_to) and
     // link the new memory back to it (supersedes + valid_from).
-    const messageIndex = Math.max(0, chatLen - 1);
+    // The point in the chat where the change was read: the last message of
+    // this pass's window, or the end of the chat when the window is unknown.
+    const messageIndex = sourceMessages
+      ? sourceMessages[1]
+      : Math.max(0, (getContext().chat?.length ?? 1) - 1);
 
     const newlyRetiredIds = new Set();
     for (const [candText, oldId] of supersessionMap) {

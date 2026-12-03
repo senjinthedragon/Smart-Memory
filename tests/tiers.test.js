@@ -151,6 +151,37 @@ test('long-term extraction asks for relationships only when Relationship History
   assert.ok(Object.keys(loadRelationshipHistory('Elara')).length > 0);
 });
 
+test('a memory records the messages it was read from and the chat they were in', async () => {
+  setup({ relationships_enabled: false });
+  // Twelve messages. The pass reads four from the middle, the way Memorize
+  // Chat works through a chat in chunks.
+  host.chat = makeChat([...SHORT_CHAT, ...SHORT_CHAT]);
+  const chunk = host.chat.slice(2, 6);
+  scriptedModel({
+    longterm: () => {
+      host.chatId = 'chat-2'; // another chat is opened while the model works
+      return LONGTERM_ANSWER;
+    },
+    session: '[revelation:3:session] Elara grew up in Port Varen near the Ashwood.',
+  });
+
+  await extractAndStoreMemories('Elara', chunk);
+
+  const longterm = loadCharacterMemories('Elara');
+  assert.equal(longterm.length, 3);
+  for (const mem of longterm) {
+    assert.deepEqual(mem.source_messages, [[2, 5]]);
+    assert.equal(mem.source_chat_id, 'chat-1');
+  }
+
+  // Session memories take their range the same way. A group member's pass
+  // reads a selection of messages: the range spans from the first to the last.
+  host.chatId = 'chat-1';
+  await extractSessionMemories([host.chat[1], host.chat[4], host.chat[7]]);
+  const session = host.chatMetadata[META_KEY].sessionMemories;
+  assert.deepEqual(session[0].source_messages, [[1, 7]]);
+});
+
 const TWO_FACTS =
   '[fact:2:permanent:entity=Elara/character] Elara grew up near Port Varen on the south coast.\n' +
   '[fact:2:permanent:entity=Elara/character] Elara has a burn scar on her right forearm.';

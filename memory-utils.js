@@ -39,6 +39,7 @@
  * getInjectBudget           - the token budget a tier injects with right now
  * snapshotForUserEdits      - records the user-visible state of a memory list before a slow operation
  * carryOverUserEdits        - re-applies deletions, edits and additions the user made while that operation ran
+ * sourceRange               - where a set of messages sits in the chat, as [first, last] positions
  *
  * Note: this module has no SillyTavern runtime dependencies. Embedding calls are injected via
  * the embedFn parameter so tests can run under plain Node without loading extensions.js.
@@ -1055,4 +1056,32 @@ export function getInjectBudget(tier, settings) {
   if (passTurnType) return adaptiveBudgets(settings, passTurnType)[tier];
   const [key, fallback] = ADAPTIVE_TIER_SETTINGS[tier];
   return settings[key] ?? fallback;
+}
+
+/**
+ * Returns where the given messages sit in the chat, as the positions of the
+ * first and the last of them. Messages are matched by identity, so they must
+ * be the objects from the chat array and not copies.
+ *
+ * Extraction stores this range on each new memory so the panel can jump back
+ * to the passage it came from. The window an extraction reads is not always
+ * the tail of the chat: Memorize Chat works through the chat in chunks, and a
+ * group member's long-term pass reads only the messages that member was part
+ * of. The range has to come from the messages themselves.
+ *
+ * @param {Array} chat - The chat array (context.chat).
+ * @param {Array} messages - Message objects taken from that array.
+ * @returns {[number, number]|null} [first, last], or null when none of the messages is in the chat.
+ */
+export function sourceRange(chat, messages) {
+  let first = -1;
+  let last = -1;
+  for (const msg of messages ?? []) {
+    // Extraction windows sit near the end of the chat, so search from there.
+    const index = (chat ?? []).lastIndexOf(msg);
+    if (index < 0) continue;
+    if (first < 0 || index < first) first = index;
+    if (index > last) last = index;
+  }
+  return first < 0 ? null : [first, last];
 }

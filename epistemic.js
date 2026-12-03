@@ -71,6 +71,7 @@ import { smLog } from './logging.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
 import { reportTierTrimStats } from './trim-stats.js';
+import { sourceRange } from './memory-utils.js';
 
 // ---- Per-chat budget override -----------------------------------------------
 
@@ -276,6 +277,10 @@ export async function extractEpistemicKnowledge(
 
     if (!chatExcerpt.trim()) return 0;
 
+    // Where the scene sits in the chat. Read before the model call, while the
+    // chat it came from is certainly the one that is open.
+    const sourceMessages = sourceRange(getContext().chat, sceneMessages);
+
     const participants = getSceneParticipants(sceneMessages);
 
     // Load existing entries before building the prompt so they can be passed
@@ -315,14 +320,10 @@ export async function extractEpistemicKnowledge(
     }
 
     // Assign ids and source range.
-    const context = getContext();
-    const chatLen = context.chat?.length ?? 1;
-    const windowEnd = Math.max(0, chatLen - 2);
-    const windowStart = Math.max(0, windowEnd - sceneMessages.length + 1);
     for (const entry of parsed) {
       entry.id = generateMemoryId();
       entry.ts = Date.now();
-      entry.source_messages = [windowStart, windowEnd];
+      if (sourceMessages) entry.source_messages = sourceMessages;
     }
 
     // Fetch embeddings for all content strings in one batch when possible.

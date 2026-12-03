@@ -174,6 +174,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   break.** It received the same oversized message list, so on a long chat
   each scene break sent the entire story to the memory model in one prompt.
   It now gets only the scene that ended, capped at about 4000 tokens.
+- **"Jump to source" pointed at the wrong messages.** A memory's source range
+  was worked out from the length of the chat, on the assumption that every
+  pass reads the last few messages. That was wrong for memories made by
+  Memorize Chat (every chunk was recorded as the end of the chat) and for a
+  group member's long-term pass, which reads a selection of the round. The
+  range now comes from the positions of the messages that were read. The chat
+  a long-term memory belongs to is also noted before the model call instead
+  of after it, so opening another chat while the model works no longer files
+  the memory under the wrong chat.
 
 ### Changed
 
