@@ -1835,10 +1835,14 @@ export function bindSettingsUI(ctrl) {
     updateCanonUI(characterName);
     updateRelationshipHistoryUI(characterName);
     updateEpistemicUI(characterName);
-    injectMemories(null).catch(console.error);
+    await injectMemories(null).catch(console.error);
     injectRelationshipHistory(null);
     injectEpistemicKnowledge(null, null);
     injectStateLedger();
+    maybeInjectUnified();
+    // The character's entities went with the memories.
+    updateEntityPanel(characterName);
+    updateTokenDisplay();
     setStatusMessage('Memories cleared.');
   });
 
@@ -2187,6 +2191,15 @@ export function bindSettingsUI(ctrl) {
       toastr.warning('No character is active.', 'Smart Memory', { timeOut: 3000 });
       return;
     }
+    // Read-only keeps this chat out of memory. Memorizing it is the opposite.
+    if (isFreshStart()) {
+      toastr.warning(
+        'This chat is in read-only mode. Switch read-only off before memorizing it.',
+        'Smart Memory',
+        { timeOut: 5000, positionClass: 'toast-bottom-right' },
+      );
+      return;
+    }
 
     // In a group chat long-term extraction runs for every enabled member, not
     // just the one in the selector.
@@ -2227,7 +2240,7 @@ export function bindSettingsUI(ctrl) {
     if (isCatchUpRunning()) return;
     if (
       !(await callGenericPopup(
-        'Clear all Smart Memory context for this chat?\n\nPerspectives & Secrets entries are also cleared.\nLong-term memories, relationship history, state cards, canon, and pinned arcs are not affected.',
+        'Clear all Smart Memory context for this chat?\n\nLong-term memories, relationship history, Perspectives & Secrets, state cards, canon, and pinned arcs are not affected.',
         POPUP_TYPE.CONFIRM,
       ))
     )
@@ -2261,6 +2274,7 @@ export function bindSettingsUI(ctrl) {
     injectProfiles(characterName);
     injectStateLedger();
     injectEpistemicKnowledge(characterName, characterName);
+    maybeInjectUnified();
 
     updateShortTermUI(null);
     updateEpistemicUI(characterName);
@@ -2316,14 +2330,20 @@ export function bindSettingsUI(ctrl) {
 
     await context.saveMetadata();
 
-    // Clear all injection slots.
+    // Clear all injection slots. Relationship history and Perspectives &
+    // Secrets have slots of their own, and in unified mode everything sits in
+    // one block that has to be rebuilt, or the next reply is still written
+    // with what was just deleted.
     loadAndInjectSummary();
     await injectMemories(characterName);
+    injectRelationshipHistory(characterName);
+    injectEpistemicKnowledge(characterName, characterName);
     injectSessionMemories();
     injectSceneHistory();
     injectArcs();
     injectProfiles(characterName);
     injectStateLedger();
+    maybeInjectUnified();
 
     updateShortTermUI(null);
     updateLongTermUI(characterName);
@@ -2335,6 +2355,7 @@ export function bindSettingsUI(ctrl) {
     updateArcsUI();
     updateCanonUI(characterName);
     updateProfilesUI(null);
+    updateEntityPanel(characterName);
     updateTokenDisplay();
     setStatusMessage('Fresh start complete.');
     toastr.success(`All memories cleared for ${nameLabel}.`, 'Smart Memory', {

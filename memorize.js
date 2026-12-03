@@ -230,11 +230,15 @@ async function extractInChunks({
  *
  * @param {string} characterName - The character the panel shows; their injections and panels are refreshed.
  * @param {string[]} characters - Every character whose long-term memories are extracted.
- * @returns {Promise<'completed'|'cancelled'|'left'|'busy'>} How the run ended. 'left' means the chat was switched.
+ * @returns {Promise<'completed'|'cancelled'|'left'|'busy'|'read-only'>} How the run ended. 'left' means the
+ *   chat was switched. 'read-only' means the chat is in read-only mode and nothing was done.
  * @throws If a step fails while the run's chat is still the open one.
  */
 export async function runMemorizeChat(characterName, characters) {
   if (state.extractionRunning || state.compactionRunning || activeRun) return 'busy';
+  // Read-only keeps the chat out of memory. A run would skip the extraction
+  // tiers and still write scenes, the summary and the extraction cutoff.
+  if (isFreshStart()) return 'read-only';
 
   const context = getContext();
   state.extractionRunning = true;
@@ -341,7 +345,7 @@ export async function runMemorizeChat(characterName, characters) {
             foundScenes.push(sceneBuffer);
             // Knowledge builds up over the whole chat, so this runs for
             // every scene, not only the ones whose summary is kept.
-            if (!stopped() && isEpistemicEnabled() && !isFreshStart()) {
+            if (!stopped() && isEpistemicEnabled()) {
               setStatusMessage(`Scene ${foundScenes.length}: extracting epistemic knowledge...`);
               await extractEpistemicKnowledge(sceneBuffer, characterName).catch((err) => {
                 console.error('[SmartMemory] Catch-up epistemic extraction error:', err);
@@ -357,7 +361,7 @@ export async function runMemorizeChat(characterName, characters) {
         const tailIsScene = !stopped() && sceneBuffer.length >= minMessages;
         if (tailIsScene) {
           foundScenes.push(sceneBuffer);
-          if (isEpistemicEnabled() && !isFreshStart()) {
+          if (isEpistemicEnabled()) {
             setStatusMessage('Extracting epistemic knowledge from final scene...');
             await extractEpistemicKnowledge(sceneBuffer, characterName).catch((err) => {
               console.error('[SmartMemory] Catch-up epistemic extraction error (final):', err);

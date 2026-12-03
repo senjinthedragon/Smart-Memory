@@ -244,6 +244,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   card (concept, unknown) left a card that nothing could reach.
 - **The state ledger in the prompt was not refreshed** after an entity was
   retyped, merged or deleted. The next reply was written with the old cards.
+- **Fresh Start left deleted memories in the prompt.** Relationship History
+  and Perspectives & Secrets kept their old text in the prompt after a Fresh
+  Start, and with unified injection on, the whole old memory block stayed
+  until the next memory pass. The reply after "permanently delete everything"
+  was still written with what had been deleted. The same gap is closed for
+  Forget This Chat and for Clear in the Long-term Memory section, and the
+  entity list is redrawn after all three.
+- **Forget This Chat asked the wrong question.** Its confirmation said
+  Perspectives & Secrets would be cleared. They are not, as the tooltip and
+  this README say. The confirmation now matches.
+- **Memorize Chat ran in read-only mode.** It skipped the memory tiers, as
+  read-only requires, and still wrote scene history, the summary and the
+  position the next pass starts from, then reported "Full catch-up extraction
+  finished". It now refuses to start and says why.
 
 ### Changed
 

@@ -28,6 +28,7 @@ import {
   PROMPT_KEY_LONG,
   PROMPT_KEY_SESSION,
   PROMPT_KEY_SCENES,
+  PROMPT_KEY_RELATIONSHIPS,
   PROMPT_KEY_UNIFIED,
 } from '../constants.js';
 import { defaultSettings } from '../settings.js';
@@ -646,6 +647,37 @@ test('read-only: discarding hides the session and extracts nothing', async () =>
   assert.deepEqual(host.hidden, [{ start: 4, end: 5, unhide: false }]);
   assert.deepEqual(tasks(calls), []);
   assert.equal(loadCharacterMemories('Elara').length, 0);
+});
+
+test('read-only: Memorize Chat refuses to run and writes nothing', async () => {
+  await openChat(longChat(), { compaction_enabled: true });
+  await startReadOnly();
+  const calls = scriptedModel(ANSWERS);
+
+  const result = await runMemorizeChat('Elara', getChatCharacters());
+
+  assert.equal(result, 'read-only');
+  assert.deepEqual(tasks(calls), []);
+  const meta = host.chatMetadata[META_KEY];
+  assert.equal(meta.lastExtractCutoff, undefined);
+  assert.equal(meta.summary, undefined);
+  assert.equal(isMemorizeRunning(), false);
+  assert.equal(state.extractionRunning, false);
+});
+
+test('Fresh Start empties every slot of the prompt, the single block included', async () => {
+  await openChat(OPENING, { unified_injection: true, relationships_enabled: true });
+  scriptedModel(ANSWERS);
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+  await eventSource.emit('GENERATION_STARTED', 'normal', {}, false);
+  assert.ok(host.prompts[PROMPT_KEY_UNIFIED].value.includes('burn scar'));
+
+  await trigger('#sm_fresh_start_button');
+
+  assert.equal(loadCharacterMemories('Elara').length, 0);
+  assert.ok(!(host.prompts[PROMPT_KEY_UNIFIED]?.value ?? '').includes('burn scar'));
+  assert.ok(!(host.prompts[PROMPT_KEY_UNIFIED]?.value ?? '').includes('Port Varen'));
+  assert.ok(!(host.prompts[PROMPT_KEY_RELATIONSHIPS]?.value ?? '').includes('trusting'));
 });
 
 test('read-only: it cannot be switched off while a memory pass is running', async () => {
