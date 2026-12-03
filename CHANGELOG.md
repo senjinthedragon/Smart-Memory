@@ -513,6 +513,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number in some places and compares loosely itself; in those cases the
   group was not found, and the member selector and group passes had no
   characters. Ids are compared as text now. Thanks to Avinash99b. (#12)
+- **After deleting messages, what was written in their place could be
+  skipped.** The position up to which a chat has been read stayed where it
+  was when messages before it were deleted. If no pass ran until the chat
+  had grown back past it, the new messages counted as read. The position
+  is pulled back to the end of the chat when messages are deleted. Thanks
+  to Avinash99b, whose pull request pointed at this. (#12)
 
 ### Changed
 

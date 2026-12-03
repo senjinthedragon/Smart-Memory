@@ -60,6 +60,7 @@ import {
   PROMPT_KEY_RELATIONSHIPS,
   PROMPT_KEY_EPISTEMIC,
   PROMPT_KEY_STATE_LEDGER,
+  META_KEY,
 } from './constants.js';
 import { abortCurrentMemoryGeneration } from './generate.js';
 import { SlashCommandParser } from '../../../slash-commands/SlashCommandParser.js';
@@ -832,10 +833,20 @@ jQuery(async function () {
     // Without this the next replies are no longer than the remembered length,
     // look like swipes, and are skipped by the whole pipeline until the chat
     // has regrown past its old length.
-    state.lastKnownChatLength = Math.min(state.lastKnownChatLength, getContext().chat?.length ?? 0);
+    const context = getContext();
+    const length = context.chat?.length ?? 0;
+    state.lastKnownChatLength = Math.min(state.lastKnownChatLength, length);
     // The stored scene start can point past the end of the chat. Pull it back
     // so the scene in progress does not skip the messages written afterwards.
     if (getSettings().enabled) ensureSceneStart();
+    // The same for the extraction position. Left past the end, the messages
+    // written in place of the deleted ones would count as read once the chat
+    // has grown back to it.
+    const meta = context.chatMetadata?.[META_KEY];
+    if (meta && meta.lastExtractCutoff > length) {
+      meta.lastExtractCutoff = length;
+      context.saveMetadataDebounced?.();
+    }
   });
 
   onChatChanged();

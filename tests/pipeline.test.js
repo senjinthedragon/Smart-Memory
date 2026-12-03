@@ -197,6 +197,17 @@ test('solo: replies after deleting messages are still processed', async () => {
   assert.equal(tasks(calls)[0], 'session');
 });
 
+test('solo: deleting messages pulls the extraction position back to the end of the chat', async () => {
+  await openChat([...OPENING, 'One more thing.', '"Go on."', 'Never mind.', '"As you wish."']);
+  host.chatMetadata[META_KEY] = { ...(host.chatMetadata[META_KEY] ?? {}), lastExtractCutoff: 8 };
+
+  host.chat.splice(-4, 4);
+  await eventSource.emit('MESSAGE_DELETED', host.chat.length);
+
+  // Messages written in place of the deleted ones are not behind the position.
+  assert.equal(host.chatMetadata[META_KEY].lastExtractCutoff, host.chat.length);
+});
+
 test('solo: a scene break summarises the scene that ended and moves the scene start', async () => {
   await openChat(OPENING, { scene_min_messages: 2 });
   const calls = scriptedModel(ANSWERS);
