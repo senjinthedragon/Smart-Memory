@@ -41,6 +41,11 @@ import { startReadOnly, endReadOnly } from '../read-only.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The extension handles a chat change 100 ms after the event (it debounces
+// SillyTavern's bursts). Tests wait this long for that to have happened: with
+// a narrow margin a busy machine made a test fail once in a while.
+const CHAT_CHANGE_WAIT = 300;
+
 before(async () => {
   resetHost();
   await import('../index.js');
@@ -70,7 +75,7 @@ async function openChat(lines, settings = {}, hostOverrides = {}) {
   host.chat = makeChat(lines);
   host.chatMetadata = {};
   await eventSource.emit('CHAT_CHANGED');
-  await sleep(130);
+  await sleep(CHAT_CHANGE_WAIT);
   await settle();
 }
 
@@ -234,13 +239,13 @@ test('solo: switching chats in the middle of a pass stops it before the next tie
       host.chat = makeChat(['Different chat.', 'Different reply.']);
       host.chatMetadata = {};
       await eventSource.emit('CHAT_CHANGED');
-      await sleep(130);
+      await sleep(CHAT_CHANGE_WAIT);
       return ANSWERS.longterm;
     },
   });
 
   await playTurn('Can you have it ready soon?', '"Two days."');
-  await sleep(150);
+  await sleep(CHAT_CHANGE_WAIT);
   await settle();
 
   // The relationship call belongs to the long-term step that was already
@@ -511,7 +516,7 @@ test('Memorize Chat: leaving the chat ends the run and leaves the new chat alone
       host.chat = makeChat(['Different chat.', 'Different reply.']);
       host.chatMetadata = {};
       await eventSource.emit('CHAT_CHANGED');
-      await sleep(130);
+      await sleep(CHAT_CHANGE_WAIT);
       return ANSWERS.longterm;
     },
   });
@@ -703,7 +708,7 @@ async function switchChat() {
   host.chat = makeChat(['Different chat.', 'Different reply.']);
   host.chatMetadata = {};
   await eventSource.emit('CHAT_CHANGED');
-  await sleep(130);
+  await sleep(CHAT_CHANGE_WAIT);
 }
 
 test('panel: Extract Now stores session memories and puts them in the prompt', async () => {
