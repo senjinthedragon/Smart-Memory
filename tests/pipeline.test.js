@@ -860,3 +860,29 @@ test('panel: the manual extraction buttons do nothing in read-only mode', async 
   assert.equal((host.chatMetadata[META_KEY].sessionMemories ?? []).length, 0);
   assert.equal(loadCharacterMemories('Elara').length, 0);
 });
+
+test('Memorize Chat: AI scene detection reads the user message with the reply, as live play does', async () => {
+  // The transition is written by the user and not echoed in the reply.
+  const chat = [
+    'Tell me about the forge.',
+    '"It has stood here for a century," Elara says.',
+    'Who built it?',
+    '"My grandmother."',
+    'A year passes. I come back in spring.',
+    '"You look thinner," Elara says.',
+    // The newest exchange can still be swiped and is not read.
+    'Is the forge still lit?',
+    '"Always."',
+  ];
+  await openChat(chat, { compaction_enabled: false, scene_ai_detect: true });
+  const calls = scriptedModel({ ...ANSWERS, 'scene-detect': 'NO' });
+
+  await runMemorizeChat('Elara', getChatCharacters());
+
+  const asked = calls.filter((c) => c.task === 'scene-detect').map((c) => c.prompt);
+  assert.ok(asked.length > 0, 'scene detection ran');
+  assert.ok(
+    asked.some((p) => p.includes('A year passes') && p.includes('You look thinner')),
+    'the user message is part of the question',
+  );
+});

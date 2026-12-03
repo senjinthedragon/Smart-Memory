@@ -291,8 +291,9 @@ export async function runMemorizeChat(characterName, characters) {
 
     if (!stopped()) {
       // Scene: walk through the full chat detecting and summarizing scenes.
-      // When scene_ai_detect is enabled, AI detection runs on each AI message
-      // (matching normal flow). When disabled, the heuristic is used instead.
+      // When scene_ai_detect is enabled, AI detection runs on each reply
+      // together with the user message it answers, as in live play. When
+      // disabled, the heuristic checks every message.
       if (settings.scene_enabled) {
         setStatusMessage('Detecting scene breaks...');
         const sceneHistory = loadSceneHistory();
@@ -335,12 +336,16 @@ export async function runMemorizeChat(characterName, characters) {
           // A message that opens a new scene ends the one before it, so the
           // check runs before the message joins the buffer: the scene that
           // ends is everything collected so far.
-          // AI detection only runs on AI messages - user messages are skipped,
-          // matching the behaviour of the normal CHARACTER_MESSAGE_RENDERED path.
+          // AI detection runs once per exchange, on the reply, and reads the
+          // user message before it as well: transitions are often written by
+          // the user ("a year passed") and not echoed in the reply. The live
+          // pipeline does the same.
+          const answered = isAiMsg && sceneBuffer.at(-1)?.is_user ? sceneBuffer.at(-1).mes : '';
+          const exchangeText = [answered, msgText].filter(Boolean).join('\n');
           const isBreak =
             sceneBuffer.length >= minMessages &&
             (settings.scene_ai_detect
-              ? isAiMsg && (await detectSceneBreakAI(msgText, prevAiMsg))
+              ? isAiMsg && (await detectSceneBreakAI(exchangeText, prevAiMsg))
               : detectSceneBreakHeuristic(msgText));
 
           if (isAiMsg) prevAiMsg = msgText;
@@ -490,11 +495,12 @@ export async function runMemorizeChat(characterName, characters) {
     // run completed or was cancelled partway through.
     await injectMemories(characterName);
     injectRelationshipHistory(characterName);
-    injectSessionMemories();
+    // Awaited: the unified block below is built from what is in the slots.
+    await injectSessionMemories();
     injectSceneHistory();
     injectArcs();
     injectStateLedger();
-    // Reset the warn flag so the catch-up final inject can prompt if needed,
+    // Reset the warn flag so the final inject can prompt if needed,
     // then pass warn=true so a single exact-fit dialog fires if the full list
     // exceeds the current budget.
     resetEpistemicWarnFlag();

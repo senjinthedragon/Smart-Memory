@@ -618,10 +618,10 @@ export function bindSettingsUI(ctrl) {
     return true;
   }
 
-  // Prevent section-header enable checkboxes from toggling the <details> open/closed
-  // when clicked. Without this, clicking the checkbox both changes the setting and
-  // collapses the section, which is never what the user intends.
-  $(document).on('click', '.sm-section-toggle', (e) => e.stopPropagation());
+  // The enable checkboxes in the section headers need no click handling: a
+  // browser does not fold a <details> for a click on a control inside its
+  // <summary>. (A handler that stopped the click used to sit here. It ran at
+  // document level, after the fact, and did nothing.)
 
   // ---- Master toggle --------------------------------------------------
   $('#sm_enabled')

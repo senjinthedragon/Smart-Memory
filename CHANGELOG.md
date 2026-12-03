@@ -473,6 +473,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and README entry said it merges all tiers; it merges seven, and
   relationship history, Perspectives & Secrets and state cards keep their
   own slots.
+- **Memorize Chat with AI scene detection missed scene changes written by
+  the user.** In live play the detector reads the user's message together
+  with the reply, because a transition such as "a year passes" is often
+  only in the user's message. Memorize Chat gave it the reply alone. It
+  now reads both, so the two find the same scene breaks.
 
 ### Changed
 
