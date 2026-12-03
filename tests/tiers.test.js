@@ -298,6 +298,125 @@ test('session extraction counts a pass that finds nothing new', async () => {
   );
 });
 
+// ---- A stored memory comes back in other words ------------------------------
+
+const STORED_FACT = '[fact:2:permanent] Elara grew up near Port Varen on the south coast.';
+const REWORDED_FACT = '[fact:2:permanent] Elara grew up near Port Varen on the southern coast.';
+
+/**
+ * Stores STORED_FACT, then runs a second pass in which the model returns
+ * REWORDED_FACT (nine of its ten words are the stored ones) and gives
+ * `verdict` when asked what the new memory is to the stored one.
+ */
+async function rewordedFactPass(verdict) {
+  setup({ relationships_enabled: false });
+  host.chat = makeChat(SHORT_CHAT);
+  let answer = STORED_FACT;
+  const calls = scriptedModel({ longterm: () => answer, supersession: verdict });
+  await extractAndStoreMemories('Elara', host.chat);
+  calls.length = 0;
+  answer = REWORDED_FACT;
+  const added = await extractAndStoreMemories('Elara', host.chat);
+  const stored = loadCharacterMemories('Elara');
+  return {
+    added,
+    asked: tasks(calls),
+    active: stored.filter((m) => !m.superseded_by),
+    retired: stored.filter((m) => m.superseded_by),
+  };
+}
+
+test('a stored fact that comes back in other words is not stored a second time', async () => {
+  const { added, asked, active, retired } = await rewordedFactPass('SAME');
+
+  assert.equal(added, 0);
+  assert.deepEqual(asked, ['longterm', 'supersession']);
+  assert.equal(active.length, 1);
+  assert.equal(retired.length, 0);
+  assert.match(active[0].content, /south coast/, 'the stored wording stays');
+  assert.equal(active[0].unconfirmed_since, 0, 'and counts as confirmed');
+});
+
+test('a reworded fact is not stored twice when the model gives no usable verdict', async () => {
+  for (const verdict of ['', 'Maybe.']) {
+    const { added, active, retired } = await rewordedFactPass(verdict);
+
+    assert.equal(added, 0, `verdict "${verdict}"`);
+    assert.equal(active.length, 1);
+    assert.equal(retired.length, 0);
+    assert.equal(active[0].unconfirmed_since, 0);
+  }
+});
+
+test('the verdicts UPDATE and INDEPENDENT are followed for a memory that reads like a stored one', async () => {
+  const update = await rewordedFactPass('UPDATE');
+  assert.equal(update.active.length, 1);
+  assert.match(update.active[0].content, /southern coast/);
+  assert.equal(update.retired.length, 1);
+  assert.equal(update.retired[0].superseded_by, update.active[0].id);
+
+  const independent = await rewordedFactPass('INDEPENDENT');
+  assert.equal(independent.added, 1);
+  assert.equal(independent.active.length, 2);
+  assert.equal(independent.retired.length, 0);
+});
+
+test('the question about a similar memory offers SAME next to UPDATE and INDEPENDENT', async () => {
+  setup({ relationships_enabled: false });
+  host.chat = makeChat(SHORT_CHAT);
+  let answer = STORED_FACT;
+  const calls = scriptedModel({ longterm: () => answer, supersession: 'SAME' });
+  await extractAndStoreMemories('Elara', host.chat);
+  answer = REWORDED_FACT;
+  await extractAndStoreMemories('Elara', host.chat);
+
+  const question = calls.find((c) => c.task === 'supersession').prompt;
+  assert.match(question, /Output exactly one word: SAME, UPDATE or INDEPENDENT$/);
+  assert.ok(question.includes('south coast.') && question.includes('southern coast.'));
+});
+
+const RACK = '[detail:2:session] Elara keeps the commissioned blade on the rack by the east door.';
+
+test('a session update that reads like the entry it replaces is stored and retires that entry', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  let answer = RACK;
+  const calls = scriptedModel({ session: () => answer });
+  await extractSessionMemories(host.chat);
+  // Ten of eleven words are the stored entry's. "now" marks it as a change.
+  answer =
+    '[detail:2:session] Elara now keeps the commissioned blade on the bench by the east door.';
+  const added = await extractSessionMemories(host.chat);
+
+  const stored = host.chatMetadata[META_KEY].sessionMemories;
+  const active = stored.filter((m) => !m.superseded_by);
+  const retired = stored.filter((m) => m.superseded_by);
+  assert.equal(added, 1);
+  assert.equal(active.length, 1);
+  assert.match(active[0].content, /bench/);
+  assert.equal(retired.length, 1);
+  assert.match(retired[0].content, /rack/);
+  assert.equal(retired[0].superseded_by, active[0].id);
+  assert.deepEqual(active[0].supersedes, [retired[0].id]);
+  assert.deepEqual(tasks(calls), ['session', 'session'], 'no model call is spent on it');
+});
+
+test('a session entry that comes back in other words confirms the stored entry', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  let answer = RACK;
+  scriptedModel({ session: () => answer });
+  await extractSessionMemories(host.chat);
+  answer = '[detail:2:session] Elara keeps the commissioned blade on a rack by the east door.';
+  const added = await extractSessionMemories(host.chat);
+
+  const stored = host.chatMetadata[META_KEY].sessionMemories;
+  assert.equal(added, 0);
+  assert.equal(stored.length, 1);
+  assert.match(stored[0].content, /on the rack/);
+  assert.equal(stored[0].unconfirmed_since, 0);
+});
+
 test('trigger keywords for the memories of one pass are asked for in a single call', async () => {
   setup({ relationships_enabled: false, longterm_triggers_enabled: true });
   host.chat = makeChat(SHORT_CHAT);

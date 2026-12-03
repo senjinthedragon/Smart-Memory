@@ -699,7 +699,7 @@ When memories would exceed the token budget, Smart Memory scores each entry acro
 
 ### How Supersession Works
 
-Supersession detection runs in two passes. First, a quick pattern check looks for state-change language in the new memory - phrases like "no longer", "became", "healed", "left the", "was captured", and many others cover the most common ways a fact changes in natural language. Second, when two memories score as clearly being about the same topic but no pattern phrase was found (because the phrasing was unusual - "confiscated", "hijacked", etc.), Smart Memory asks the AI directly: does this new memory update or replace the old one, or are both still true at the same time? One short question, one word answer. Extra model calls only happen when a suspicious pair is found - quiet passes cost nothing extra.
+Supersession detection runs in two passes. First, a quick pattern check looks for state-change language in the new memory - phrases like "no longer", "became", "healed", "left the", "was captured", and many others cover the most common ways a fact changes in natural language. Second, when two memories score as clearly being about the same topic but no pattern phrase was found (because the phrasing was unusual - "confiscated", "hijacked", etc.), Smart Memory asks the AI directly: is the new memory the same fact again, does it update or replace the old one, or are both true at the same time? One short question, one word answer. A memory that only repeats a stored one is not stored again. Extra model calls only happen when a suspicious pair is found - quiet passes cost nothing extra.
 
 ### Macro Injection
 

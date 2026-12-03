@@ -104,7 +104,7 @@ import {
   removeMemoryAt,
 } from './memory-utils.js';
 import { generateTriggersForMemories } from './triggers.js';
-import { batchVerify, getEmbeddingBatch, getHardwareProfile } from './embeddings.js';
+import { batchVerify, countAsRepeat, getEmbeddingBatch, getHardwareProfile } from './embeddings.js';
 import { splitWords } from './similarity.js';
 import { smLog } from './logging.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
@@ -171,7 +171,8 @@ async function verifyLongtermCandidates(candidates, existing) {
   if (filtered.length === 0) return { verified: [], superseded: new Map(), confirmed: new Set() };
 
   // Batch-embed all candidates and existing memories in one API call.
-  const { passed, superseded, confirmed, uncertain } = await batchVerify(filtered, existing);
+  const result = await batchVerify(filtered, existing);
+  const { passed, superseded, confirmed, uncertain } = result;
 
   // Method B: for pairs that scored above the same-topic threshold but had no
   // state-change pattern, ask the model directly. Runs sequentially - Ollama
@@ -179,6 +180,7 @@ async function verifyLongtermCandidates(candidates, existing) {
   for (const pair of uncertain) {
     // Skip if a pattern already resolved this candidate as a supersession.
     if (superseded.has(pair.candText)) continue;
+    let answer = '';
     try {
       const prompt = buildSupersessionConfirmPrompt(pair.candObj.content, pair.existingContent);
       const raw = await generateMemoryExtract(prompt, {
@@ -186,21 +188,30 @@ async function verifyLongtermCandidates(candidates, existing) {
         task: 'supersession',
         quick: true,
       });
-      const answer = raw
+      answer = raw
         .trim()
         .toUpperCase()
         .split(/\s/)[0]
         .replace(/[^A-Z]/g, '');
-      if (answer === 'UPDATE') {
-        superseded.set(pair.candText, pair.existingId);
-        smLog(
-          `[SmartMemory] Method B supersession: "${pair.candObj.content.slice(0, 60)}" replaces id ${pair.existingId}`,
-        );
-      }
     } catch (err) {
-      // Non-fatal: if B fails, the candidate is treated as a new independent memory.
+      // Non-fatal: the pair is settled without the model's answer, below.
       smLog(
         `[SmartMemory] Method B confirmation failed for "${pair.candText.slice(0, 60)}": ${err.message}`,
+      );
+    }
+
+    if (answer === 'UPDATE') {
+      superseded.set(pair.candText, pair.existingId);
+      smLog(
+        `[SmartMemory] Method B supersession: "${pair.candObj.content.slice(0, 60)}" replaces id ${pair.existingId}`,
+      );
+    } else if (answer === 'SAME' || (answer !== 'INDEPENDENT' && pair.nearDuplicate)) {
+      // The stored memory again in other words. Without a usable answer that
+      // is assumed only for a pair that scored as a duplicate; a same-topic
+      // pair is then stored as a new memory, as INDEPENDENT is.
+      countAsRepeat(result, pair);
+      smLog(
+        `[SmartMemory] Method B repeat: "${pair.candObj.content.slice(0, 60)}" restates id ${pair.existingId}`,
       );
     }
   }

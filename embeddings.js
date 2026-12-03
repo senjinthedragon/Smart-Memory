@@ -36,6 +36,10 @@
  *                            passed (new), superseded (pattern-confirmed updates),
  *                            uncertain (same-topic pairs for model confirmation), and
  *                            rejected (duplicates)
+ * countAsRepeat            - settles one uncertain pair as "the stored memory again":
+ *                            candidate dropped, stored memory confirmed
+ * dropNearDuplicates       - settles the uncertain pairs without a model call: those
+ *                            that scored as duplicates count as repeats
  * clearEmbeddingCache      - clears the in-session cache (call on chat change)
  * hasEmbeddingFailed       - returns true when an embedding call has failed this session
  * clearEmbeddingFailed     - resets the failure flag (call when the user re-enables or reconfigures)
@@ -272,7 +276,10 @@ export function getHardwareProfile() {
  *   uncertain  - Pairs that scored above the same-topic threshold but had no
  *                state-change pattern; the caller should run a model confirmation
  *                call (method B) for each before deciding
- *                Each entry: { candText, candObj, existingId, existingContent, score }
+ *                Each entry: { candText, candObj, existingId, existingContent, score, nearDuplicate }
+ *                nearDuplicate is true when the pair scored as a duplicate. The
+ *                candidate is in `passed` all the same: the caller settles each
+ *                pair, by asking the model or with dropNearDuplicates
  *   semantic   - true if cosine similarity was used, false if Jaccard
  */
 export async function batchVerify(candidates, existing) {
@@ -319,6 +326,8 @@ export async function batchVerify(candidates, existing) {
     let bestUncertainScore = 0;
     let bestUncertainId = null;
     let bestUncertainContent = null;
+    // True when that pair scored as a duplicate, not just as the same topic.
+    let bestUncertainNearDuplicate = false;
 
     for (const ex of existing) {
       const exText = String(ex.content || '')
@@ -378,6 +387,7 @@ export async function batchVerify(candidates, existing) {
             bestUncertainScore = score;
             bestUncertainId = ex.id;
             bestUncertainContent = ex.content;
+            bestUncertainNearDuplicate = true;
           }
         } else {
           isDuplicate = true;
@@ -394,6 +404,7 @@ export async function batchVerify(candidates, existing) {
           bestUncertainScore = score;
           bestUncertainId = ex.id;
           bestUncertainContent = ex.content;
+          bestUncertainNearDuplicate = false;
         }
       }
     }
@@ -418,12 +429,42 @@ export async function batchVerify(candidates, existing) {
           existingId: bestUncertainId,
           existingContent: bestUncertainContent,
           score: bestUncertainScore,
+          nearDuplicate: bestUncertainNearDuplicate,
         });
       }
     }
   }
 
   return { passed, superseded, confirmed, uncertain, semantic: anyEmbeddings };
+}
+
+/**
+ * Records that the candidate of an uncertain pair is the stored memory again
+ * in other words: it is not stored, and the memory it repeats counts as
+ * confirmed.
+ *
+ * @param {{passed: Set<string>, confirmed: Set<string>}} result - A batchVerify result; changed in place.
+ * @param {{candText: string, existingId: string}} pair - One entry of its `uncertain` list.
+ */
+export function countAsRepeat(result, pair) {
+  result.passed.delete(pair.candText);
+  result.confirmed.add(pair.existingId);
+}
+
+/**
+ * Settles the uncertain pairs of a batchVerify result without asking the
+ * model: a candidate that scored as a duplicate of a stored memory and has
+ * no state-change marker is counted as a repeat of it. Same-topic pairs
+ * below the duplicate threshold stay new memories.
+ *
+ * For a tier that does not spend a model call on confirmation (session).
+ *
+ * @param {{passed: Set<string>, confirmed: Set<string>, uncertain: Array}} result - A batchVerify result; changed in place.
+ */
+export function dropNearDuplicates(result) {
+  for (const pair of result.uncertain) {
+    if (pair.nearDuplicate) countAsRepeat(result, pair);
+  }
 }
 
 /**

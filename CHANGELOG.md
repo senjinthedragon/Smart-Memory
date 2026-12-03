@@ -32,6 +32,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A long-term memory that came back in other words was stored a second
+  time.** When a new memory reads much like a stored one and has no phrase
+  that marks a change, the memory model is asked about the pair. The question
+  offered two answers, UPDATE or INDEPENDENT, and a fact restated in other
+  words is neither. Measured on invented pairs with three local models: the
+  restated fact was called INDEPENDENT (stored twice) or UPDATE (the stored
+  memory retired for a copy of itself) every time, never dropped. The
+  question now offers SAME as a third answer; a memory judged SAME is not
+  stored, and the memory it repeats counts as confirmed. With the new wording
+  both Gemma 4 sizes tried answered all 48 pairs correctly, and a Llama 3 8B
+  roleplay tune went from 18 of 48 to 42 of 48. When the model gives no
+  usable answer, a near-duplicate counts as a repeat. Duplicates already
+  stored are merged by consolidation as before.
+- **A session memory update that read like the entry it replaced was thrown
+  away.** "Elara now keeps the blade on the bench" was recognised as an
+  update of "Elara keeps the blade on the rack", and then discarded by a
+  second duplicate check because the two sentences are so alike. The old
+  entry stayed and the new state was lost. The update is stored now and the
+  old entry is retired. A session entry that comes back in other words also
+  counts as a confirmation of the stored entry.
 - **Scene history now describes the scene that just ended, not the start of
   the chat.** After the first scene break, and after every chat load, the
   list of messages belonging to the current scene was refilled with the whole

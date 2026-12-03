@@ -63,6 +63,7 @@ import { buildSessionExtractionPrompt, buildSessionConsolidationPrompt } from '.
 import { parseSessionOutput, formatChatExcerpt, fillTemplate } from './parsers.js';
 import {
   batchVerify,
+  dropNearDuplicates,
   getEmbeddingBatch,
   cosineSimilarity,
   getHardwareProfile,
@@ -123,7 +124,12 @@ async function verifySessionCandidates(candidates, existing) {
 
   if (filtered.length === 0) return { verified: [], superseded: new Map(), confirmed: new Set() };
 
-  const { passed, superseded, confirmed } = await batchVerify(filtered, existing);
+  // The session tier does not ask the model about same-topic pairs. A
+  // candidate that scored as a duplicate without a state-change marker is the
+  // stored entry again in other words: dropped, and the entry is confirmed.
+  const result = await batchVerify(filtered, existing);
+  dropNearDuplicates(result);
+  const { passed, superseded, confirmed } = result;
   const verified = filtered.filter((m) =>
     passed.has(
       String(m.content || '')
@@ -250,9 +256,11 @@ export async function deleteSessionMemory(index) {
  * @param {Array} existing - Currently stored session memories.
  * @param {Array} incoming - Newly extracted items to merge in.
  * @param {number} max - Hard cap on total session memories.
+ * @param {Map<string, string>} [supersessionMap] - Candidate content (lowercase) to the id of the
+ *   entry it replaces, from verification. A candidate is not compared against that entry.
  * @returns {Promise<Array>} The merged array.
  */
-async function deduplicateSession(existing, incoming, max) {
+async function deduplicateSession(existing, incoming, max, supersessionMap = new Map()) {
   const merged = [...existing];
 
   // Batch all texts up front so comparisons are O(1) per pair.
@@ -271,8 +279,13 @@ async function deduplicateSession(existing, incoming, max) {
     const memKey = mem.content.toLowerCase().trim();
     const memVec = vectorMap?.get(memKey);
 
+    // An update reads much like the entry it replaces. That entry is about to
+    // be retired, so it must not be the reason the update is thrown away.
+    const replacesId = supersessionMap.get(memKey);
+
     const isDuplicate = merged.some((ex) => {
       if (ex.type !== mem.type) return false;
+      if (replacesId && ex.id === replacesId) return false;
 
       if (memVec) {
         const exVec = vectorMap.get(ex.content.toLowerCase().trim());
@@ -378,7 +391,9 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
 
     const max = settings.session_max_memories ?? 30;
     const merged =
-      incoming.length > 0 ? await deduplicateSession(existing, incoming, max) : [...existing];
+      incoming.length > 0
+        ? await deduplicateSession(existing, incoming, max, supersessionMap)
+        : [...existing];
 
     // Apply supersession links. For each candidate that supersedes an existing
     // memory: mark the old memory as retired (superseded_by + valid_to) and

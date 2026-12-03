@@ -38,7 +38,7 @@
  * buildSessionConsolidationPrompt  - same as above but for session memory types (scene, revelation, development, detail)
  * buildProfileGenerationPrompt     - generates character_state, world_state, and relationship_matrix from stored memories
  * buildCanonSummaryPrompt          - generates a stable per-character canon narrative from arc summaries and memories
- * buildSupersessionConfirmPrompt   - binary UPDATE/INDEPENDENT prompt for model-confirmed supersession (method B)
+ * buildSupersessionConfirmPrompt   - one-word SAME/UPDATE/INDEPENDENT prompt for model-confirmed supersession (method B)
  * buildTriggerGenerationPrompt     - asks the model for contextual trigger keywords for a single memory (Profile B)
  * buildTriggerBatchPrompt          - the same question for several memories in one call, answered as a numbered list
  * buildRelationshipDeltaPrompt     - extracts per-pair relationship state changes with magnitude from a scene
@@ -645,13 +645,22 @@ If there is nothing new worth preserving, output exactly: NONE`
 // ---- Supersession confirmation (method B) --------------------------------
 
 /**
- * Builds the narrow binary prompt used to confirm whether a new memory
- * updates/replaces an existing one (UPDATE) or is independently true (INDEPENDENT).
+ * Builds the narrow prompt that asks what a new memory is to a stored one it
+ * resembles: the same fact again (SAME), a change that replaces it (UPDATE),
+ * or a different fact that is also true (INDEPENDENT).
  * Called only for pairs that scored above the same-topic similarity threshold
  * but had no state-change pattern - i.e. the cheap checks were inconclusive.
  *
- * Intentionally minimal: two sentences in, one word out. Short context means
- * even weak local models answer reliably.
+ * Intentionally minimal: two sentences in, one word out.
+ *
+ * SAME is the answer the earlier two-word version had no room for. Asked
+ * UPDATE or INDEPENDENT about a fact restated in other words, the models
+ * tried answered INDEPENDENT (stored twice) or UPDATE (stored memory retired
+ * for a copy of itself) and were never right. Measured on invented pairs,
+ * 16 answers per kind (dev/review-2026-12/PLAN.md has the table): with this
+ * wording two Gemma 4 sizes answered every pair correctly, a Llama 3 8B
+ * roleplay tune got 16, 15 and 11 of 16 (it was 0, 16 and 2 before).
+ * Change the wording only with that measurement repeated.
  *
  * @param {string} newMemory      - Content of the newly extracted memory.
  * @param {string} existingMemory - Content of the existing stored memory.
@@ -659,13 +668,15 @@ If there is nothing new worth preserving, output exactly: NONE`
  */
 export function buildSupersessionConfirmPrompt(newMemory, existingMemory) {
   return (
-    `[MEMORY CLASSIFICATION - Output one word only: UPDATE or INDEPENDENT]\n\n` +
+    `[MEMORY CLASSIFICATION - Output one word only: SAME, UPDATE or INDEPENDENT]\n\n` +
     `Existing memory: ${existingMemory}\n` +
     `New memory:      ${newMemory}\n\n` +
-    `Does the new memory UPDATE or REPLACE the existing memory, making it ` +
-    `outdated or no longer fully accurate?\n` +
-    `Or are both memories INDEPENDENTLY TRUE at the same time?\n\n` +
-    `Output exactly one word: UPDATE or INDEPENDENT`
+    `Compare what the two memories say.\n` +
+    `SAME - they state the same fact. The new memory adds nothing and changes nothing.\n` +
+    `UPDATE - they are about the same thing, but it has changed. The existing memory ` +
+    `is outdated or no longer fully accurate.\n` +
+    `INDEPENDENT - the new memory states a different fact. Both are true at the same time.\n\n` +
+    `Output exactly one word: SAME, UPDATE or INDEPENDENT`
   );
 }
 
