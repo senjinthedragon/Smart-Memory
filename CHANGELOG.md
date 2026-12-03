@@ -183,6 +183,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a long-term memory belongs to is also noted before the model call instead
   of after it, so opening another chat while the model works no longer files
   the memory under the wrong chat.
+- **Closing the read-only dialog discarded the session.** Switching
+  read-only off asks whether to commit or discard. Pressing Escape or clicking
+  outside the dialog counted as "discard": the session's messages were hidden
+  from the AI and read-only was off, with nothing on screen to say so. A
+  dismissed dialog now leaves read-only on. The buttons are labelled Commit
+  and Discard instead of Yes and No.
+- **Committing a read-only session lost most of a long session.** The commit
+  sent the whole session to the model as one prompt, which keeps only the
+  most recent 6000 tokens or so, and it skipped session memories and the
+  state ledger although the dialog promised a full extraction. It now reads
+  the session in chunks through the same pass as everything else, stops
+  cleanly when the chat is switched, and waits its turn when a memory pass is
+  already running.
 
 ### Changed
 

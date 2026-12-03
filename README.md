@@ -351,8 +351,10 @@ While read-only is on, SillyTavern's delete-message buttons are hidden. Deleting
 
 When you turn read-only off, a dialog asks what to do with the session:
 
-- **Commit** - keeps everything. Session memories are preserved and Smart Memory runs full extraction on the window - long-term memories, arcs, and profiles are built as if read-only had never been active. The messages stay visible.
+- **Commit** - keeps everything. Smart Memory reads the session into memory now: session and long-term memories, arcs, the state ledger and profiles are built as if read-only had never been active. A long session is read in several steps, so this can take a while. The messages stay visible.
 - **Discard** - throws everything away. Session memories are purged and the messages from the read-only window are hidden from the AI so they can never influence future extraction passes.
+
+Closing the dialog without choosing (Escape, or a click outside it) leaves read-only on. Read-only cannot be switched off while a memory pass is running; wait for the status line to settle and try again.
 
 You can toggle read-only on and off multiple times in the same chat; each window is handled independently.
 

@@ -18,18 +18,22 @@
  */
 
 /**
- * Memorize Chat: reads an existing chat into memory from start to finish.
- * The chat is processed in chunks, each through the same extraction pass the
- * automatic pipeline runs, followed by scene detection over the whole chat,
- * a final consolidation, the summary and the profiles.
+ * Reading a stretch of existing chat into memory, in chunks. Each chunk goes
+ * through the same extraction pass the automatic pipeline runs.
  *
- * A run has its own token. Cancel and a chat change stop that run for good;
- * the shared flags cannot do this, because a chat change resets them for the
- * newly opened chat while the old run is still waiting on the model.
+ * Memorize Chat reads the whole chat this way, then detects scenes over all
+ * of it, consolidates, and writes the summary and the profiles. Committing a
+ * read-only session reads only the messages written while read-only was on.
  *
- * isMemorizeRunning  - true while a run is in progress, including one whose chat was left
- * cancelMemorizeChat - stops the run in progress and aborts its model call
- * runMemorizeChat    - runs Memorize Chat for the open chat
+ * A Memorize Chat run has its own token. Cancel and a chat change stop that
+ * run for good; the shared flags cannot do this, because a chat change resets
+ * them for the newly opened chat while the old run is still waiting on the
+ * model.
+ *
+ * isMemorizeRunning    - true while a Memorize Chat run is in progress, including one whose chat was left
+ * cancelMemorizeChat   - stops the run in progress and aborts its model call
+ * runMemorizeChat      - runs Memorize Chat for the open chat
+ * commitReadOnlyWindow - extracts the messages of a read-only session that the user decided to keep
  */
 
 import { saveSettingsDebounced, getMaxContextSize } from '../../../../script.js';
@@ -64,8 +68,12 @@ import {
 import { injectStateLedger } from './state-ledger.js';
 import { generateProfiles, injectProfiles, loadProfiles } from './profiles.js';
 import { maybeInjectUnified } from './unified-inject.js';
-import { state } from './pipeline-state.js';
-import { runExtractionPass, getStableExtractionWindowWithFallback } from './pipeline.js';
+import { state, chatSwitchGuard } from './pipeline-state.js';
+import {
+  runExtractionPass,
+  getStableExtractionWindowWithFallback,
+  stableCutoff,
+} from './pipeline.js';
 import {
   setStatusMessage,
   updateShortTermUI,
@@ -103,6 +111,115 @@ export function isMemorizeRunning() {
 export function cancelMemorizeChat() {
   if (activeRun) activeRun.cancelled = true;
   abortCurrentMemoryGeneration();
+}
+
+/**
+ * Runs the extraction pass over a stretch of chat, one chunk after another.
+ *
+ * Each tier loads what it has stored and shows it to the model, so a chunk
+ * builds on what the chunks before it found. After every chunk that was read
+ * to the end, the chat's extraction cutoff moves past it, so the automatic
+ * pipeline carries on from there instead of reading the same messages again.
+ *
+ * @param {object} job
+ * @param {Array} job.messages - The messages to read, in chat order. Objects from the chat array.
+ * @param {string[]} job.characters - Every character whose long-term memories are extracted.
+ * @param {string} job.panelCharacter - The character the panel shows.
+ * @param {string|null} job.groupId - The group's id in a group chat.
+ * @param {function(): boolean} job.stopped - True once nothing more may be asked or written.
+ * @param {string} job.label - How every status line starts, for example "Catching up...".
+ * @param {boolean} [job.profilesWithLastChunk=false] - Write profiles and canon as part of the last chunk's pass.
+ * @returns {Promise<boolean>} True when every chunk was read to the end.
+ */
+async function extractInChunks({
+  messages,
+  characters,
+  panelCharacter,
+  groupId,
+  stopped,
+  label,
+  profilesWithLastChunk = false,
+}) {
+  const context = getContext();
+  const total = messages.length;
+
+  // Budget = 35% of the configured context size, leaving the remainder for
+  // prompt overhead (instructions, existing memories) and the model response.
+  // A chunk also never exceeds EXTRACTION_MAX_CHARS: the extractors fit
+  // their excerpt to that size and keep the most recent messages, so a
+  // larger chunk would have its first messages cut off unread.
+  const tokenBudget = Math.max(500, Math.floor(getMaxContextSize(0) * 0.35));
+  let i = 0;
+  while (i < total) {
+    if (stopped()) return false;
+
+    // Yield to the browser event loop at the start of each chunk so the
+    // UI remains responsive and the cancel button stays clickable even
+    // when individual model calls complete quickly (e.g. cached responses).
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Build the chunk by accumulating messages until the token budget or
+    // the message cap is reached. Always include at least one message so
+    // a single very long message does not stall the loop forever.
+    const chunk = [];
+    let chunkTokens = 0;
+    let chunkChars = 0;
+    for (let j = i; j < total && chunk.length < CATCH_UP_CHUNK_SIZE; j++) {
+      const msg = messages[j];
+      const line = `${msg.name}: ${msg.mes}`;
+      const msgTokens = estimateTokens(line);
+      // +2 for the blank line the excerpt puts between messages.
+      const msgChars = line.length + 2;
+      if (
+        chunk.length > 0 &&
+        (chunkTokens + msgTokens > tokenBudget || chunkChars + msgChars > EXTRACTION_MAX_CHARS)
+      )
+        break;
+      chunk.push(msg);
+      chunkTokens += msgTokens;
+      chunkChars += msgChars;
+    }
+    const processed = Math.min(i + chunk.length, total);
+    const pct = Math.round((processed / total) * 100);
+    const done = i;
+    setStatusMessage(`${label} (${done}/${total} messages, ${Math.round((done / total) * 100)}%)`);
+
+    const { completed } = await runExtractionPass({
+      sessionMessages: chunk,
+      longtermMessages: chunk,
+      arcMessages: chunk,
+      characters,
+      panelCharacter,
+      groupId,
+      stopped,
+      withProfiles: profilesWithLastChunk && processed >= total,
+      onStep: (what) => setStatusMessage(`${label} (${done}/${total} messages - ${what})`),
+    });
+    // A chunk that was interrupted is not counted as processed: the
+    // extraction cutoff stays where it was. If the chat was left, the
+    // injection slots and panels now belong to another chat.
+    if (!completed) return false;
+
+    // Every message of the chunk was read, so the cutoff goes after its
+    // last one. A message that was deleted meanwhile is not found, which
+    // leaves the cutoff where it is.
+    const meta = context.chatMetadata?.[META_KEY];
+    if (meta) {
+      const cutoff = context.chat.lastIndexOf(chunk[chunk.length - 1]) + 1;
+      if (cutoff > (meta.lastExtractCutoff ?? 0)) {
+        meta.lastExtractCutoff = cutoff;
+        context.saveMetadata().catch(console.error);
+      }
+    }
+
+    // Update progress and token display after each chunk so the user can
+    // see memories accumulating in real time rather than only at the end.
+    setStatusMessage(`${label} (${processed}/${total} messages, ${pct}%)`);
+    updateTokenDisplay();
+
+    i += chunk.length;
+  }
+  return true;
 }
 
 /**
@@ -148,94 +265,18 @@ export async function runMemorizeChat(characterName, characters) {
     // Filter to real messages only so system/hidden entries don't inflate
     // the chunk count or confuse the model.
     const allMessages = stableChat.filter((m) => m.mes && !m.is_system);
-    const total = allMessages.length;
 
-    // Process the chat in token-limited chunks sequentially. Each extraction
-    // function loads its existing results and passes them as context to the
-    // model, so each chunk naturally builds on what the previous one found.
-    // Budget = 35% of the configured context size, leaving the remainder for
-    // prompt overhead (instructions, existing memories) and the model response.
-    // A chunk also never exceeds EXTRACTION_MAX_CHARS: the extractors fit
-    // their excerpt to that size and keep the most recent messages, so a
-    // larger chunk would have its first messages cut off unread.
-    const catchUpTokenBudget = Math.max(500, Math.floor(getMaxContextSize(0) * 0.35));
-    let i = 0;
-    while (i < total) {
-      if (stopped()) break;
-
-      // Yield to the browser event loop at the start of each chunk so the
-      // UI remains responsive and the cancel button stays clickable even
-      // when individual model calls complete quickly (e.g. cached responses).
-      await new Promise((resolve) => setTimeout(resolve, 0));
-
-      // Build the chunk by accumulating messages until the token budget or
-      // the message cap is reached. Always include at least one message so
-      // a single very long message does not stall the loop forever.
-      const chunk = [];
-      let chunkTokens = 0;
-      let chunkChars = 0;
-      for (let j = i; j < total && chunk.length < CATCH_UP_CHUNK_SIZE; j++) {
-        const msg = allMessages[j];
-        const line = `${msg.name}: ${msg.mes}`;
-        const msgTokens = estimateTokens(line);
-        // +2 for the blank line the excerpt puts between messages.
-        const msgChars = line.length + 2;
-        if (
-          chunk.length > 0 &&
-          (chunkTokens + msgTokens > catchUpTokenBudget ||
-            chunkChars + msgChars > EXTRACTION_MAX_CHARS)
-        )
-          break;
-        chunk.push(msg);
-        chunkTokens += msgTokens;
-        chunkChars += msgChars;
-      }
-      const processed = Math.min(i + chunk.length, total);
-      const pct = Math.round((processed / total) * 100);
-      setStatusMessage(
-        `Catching up... (${i}/${total} messages, ${Math.round((i / total) * 100)}%)`,
-      );
-
-      // The same pass the automatic pipeline runs, over this chunk. Profiles
-      // are left for the end: they are written from the stored memories,
-      // so once is enough.
-      const { completed } = await runExtractionPass({
-        sessionMessages: chunk,
-        longtermMessages: chunk,
-        arcMessages: chunk,
-        characters,
-        panelCharacter: characterName,
-        groupId: context.groupId ?? null,
-        stopped,
-        withProfiles: false,
-        onStep: (what) => setStatusMessage(`Catching up... (${i}/${total} messages - ${what})`),
-      });
-      // A chunk that was interrupted is not counted as processed: the
-      // extraction cutoff stays where it was. If the chat was left, the
-      // injection slots and panels now belong to another chat.
-      if (!completed) break;
-
-      // Advance lastExtractCutoff so the normal extraction window starts from
-      // where catch-up left off rather than re-processing the same messages.
-      // Every message of the chunk was read, so the cutoff goes after its
-      // last one. A message that was deleted meanwhile is not found, which
-      // leaves the cutoff where it is.
-      const cuMeta = context.chatMetadata?.[META_KEY];
-      if (cuMeta) {
-        const cuCutoff = context.chat.lastIndexOf(chunk[chunk.length - 1]) + 1;
-        if (cuCutoff > (cuMeta.lastExtractCutoff ?? 0)) {
-          cuMeta.lastExtractCutoff = cuCutoff;
-          context.saveMetadata().catch(console.error);
-        }
-      }
-
-      // Update progress and token display after each chunk so the user can
-      // see memories accumulating in real time rather than only at the end.
-      setStatusMessage(`Catching up... (${processed}/${total} messages, ${pct}%)`);
-      updateTokenDisplay();
-
-      i += chunk.length;
-    }
+    // The chat goes through the extraction pass chunk by chunk. Profiles
+    // are left for the end of the run: they are written from the stored
+    // memories, so once is enough.
+    await extractInChunks({
+      messages: allMessages,
+      characters,
+      panelCharacter: characterName,
+      groupId: context.groupId ?? null,
+      stopped,
+      label: 'Catching up...',
+    });
 
     if (!stopped()) {
       // Scene: walk through the full chat detecting and summarizing scenes.
@@ -483,5 +524,53 @@ export async function runMemorizeChat(characterName, characters) {
       state.extractionRunning = false;
       state.compactionRunning = false;
     }
+  }
+}
+
+/**
+ * Extracts what was said during a read-only session the user decided to
+ * keep. While read-only was on, the automatic pipeline left these messages
+ * alone, so they are read now: session and long-term memories, arcs and the
+ * state ledger chunk by chunk, then profiles once.
+ *
+ * Read-only has to be switched off before this is called, or the pass skips
+ * every tier. The reply the chat ends on is left for the next automatic
+ * pass, like everywhere else, because it can still be swiped away.
+ *
+ * Holds state.extractionRunning for its duration.
+ *
+ * @param {number} startIndex - Chat index where the read-only session began.
+ * @param {string} characterName - The character the panel shows.
+ * @param {string[]} characters - Every character whose long-term memories are extracted.
+ * @returns {Promise<'completed'|'empty'|'left'|'busy'>} 'empty': nothing to read. 'left': the chat was switched.
+ */
+export async function commitReadOnlyWindow(startIndex, characterName, characters) {
+  if (state.extractionRunning || activeRun) return 'busy';
+
+  const context = getContext();
+  const chatChanged = chatSwitchGuard();
+  const messages = context.chat
+    .slice(startIndex, stableCutoff(context.chat))
+    .filter((m) => m.mes && !m.is_system);
+  if (messages.length === 0) return 'empty';
+
+  state.extractionRunning = true;
+  try {
+    await extractInChunks({
+      messages,
+      characters,
+      panelCharacter: characterName,
+      groupId: context.groupId ?? null,
+      stopped: chatChanged,
+      label: 'Committing read-only session...',
+      profilesWithLastChunk: true,
+    });
+    if (chatChanged()) return 'left';
+    saveSettingsDebounced();
+    setStatusMessage('Session committed.');
+    return 'completed';
+  } finally {
+    // After a chat change the flag belongs to the chat that is open now.
+    if (!chatChanged()) state.extractionRunning = false;
   }
 }

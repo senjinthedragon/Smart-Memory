@@ -15,11 +15,12 @@ import { eventSource } from './st-stub/script.js';
 import { scriptedModel, tasks } from './st-stub/model.mjs';
 import { MODULE_NAME, META_KEY, PROMPT_KEY_LONG, PROMPT_KEY_UNIFIED } from '../constants.js';
 import { defaultSettings } from '../settings.js';
-import { loadCharacterMemories } from '../longterm.js';
+import { loadCharacterMemories, isFreshStart, getReadOnlyStartIndex } from '../longterm.js';
 import { clearSessionMemories, injectSessionMemories } from '../session.js';
 import { SlashCommandParser } from './st-stub/slash-commands/SlashCommandParser.js';
 import { state, getChatCharacters } from '../pipeline-state.js';
 import { runMemorizeChat, cancelMemorizeChat, isMemorizeRunning } from '../memorize.js';
+import { startReadOnly, endReadOnly } from '../read-only.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -543,4 +544,106 @@ test('Memorize Chat in a group extracts long-term memories for every member', as
   ).prompt;
   assert.ok(finnPrompt.includes('My father carved the markers'));
   assert.ok(!finnPrompt.includes('Ships went in and did not come back'));
+});
+
+// ---- Read-only mode --------------------------------------------------------
+
+test('read-only: turns store nothing, and committing the session reads it into memory', async () => {
+  await openChat(OPENING, { compaction_enabled: false });
+  const calls = scriptedModel(ANSWERS);
+
+  await startReadOnly();
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+  await playTurn('And the price?', '"We will talk about that at the east door."');
+
+  assert.deepEqual(tasks(calls), [], 'nothing is extracted while read-only is on');
+  assert.equal(loadCharacterMemories('Elara').length, 0);
+  assert.equal(getReadOnlyStartIndex(), 4);
+
+  host.popup = () => 1; // Commit
+  const outcome = await endReadOnly('Elara', getChatCharacters());
+
+  assert.equal(outcome, 'committed');
+  assert.equal(isFreshStart(), false);
+  assert.equal(getReadOnlyStartIndex(), null);
+  // The session went through the same pass as any other stretch of chat.
+  assert.deepEqual(tasks(calls), ['session', 'longterm', 'relationships', 'arcs', 'profiles']);
+  // Only the session was read, and the reply the chat ends on was left for
+  // the next automatic pass.
+  const sessionPrompt = calls.find((c) => c.task === 'session').prompt;
+  assert.ok(sessionPrompt.includes('Can you have it ready soon?'));
+  assert.ok(sessionPrompt.includes('And the price?'));
+  assert.ok(!sessionPrompt.includes('You know the Ashwood?'));
+  assert.ok(!sessionPrompt.includes('We will talk about that at the east door'));
+  assert.equal(host.chatMetadata[META_KEY].lastExtractCutoff, host.chat.length - 1);
+  assert.equal(host.chatMetadata[META_KEY].sessionMemories.length, 2);
+  assert.equal(loadCharacterMemories('Elara').length, 2);
+  assert.equal(state.extractionRunning, false);
+});
+
+test('read-only: a long session is committed in chunks, every message read once', async () => {
+  await openChat(OPENING, { compaction_enabled: false });
+  await startReadOnly();
+  host.chat.push(...makeChat(longChat()));
+  const calls = scriptedModel(ANSWERS);
+
+  host.popup = () => 1;
+  await endReadOnly('Elara', getChatCharacters());
+
+  const sessionPrompts = calls.filter((c) => c.task === 'session').map((c) => c.prompt);
+  assert.equal(sessionPrompts.length, 3);
+  for (let n = 1; n <= 21; n++) {
+    const holders = sessionPrompts.filter((p) => p.includes(`Question number ${n} about`));
+    assert.equal(holders.length, 1, `question ${n} is in one chunk`);
+  }
+  assert.equal(tasks(calls).filter((t) => t === 'profiles').length, 1, 'profiles once');
+  assert.equal(tasks(calls).at(-1), 'profiles');
+});
+
+test('read-only: closing the question without an answer leaves read-only on', async () => {
+  await openChat(OPENING, { compaction_enabled: false });
+  await startReadOnly();
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+  const calls = scriptedModel(ANSWERS);
+
+  host.popup = () => null; // Escape, or a click outside the dialog
+  const outcome = await endReadOnly('Elara', getChatCharacters());
+
+  assert.equal(outcome, 'kept');
+  assert.equal(isFreshStart(), true);
+  assert.equal(getReadOnlyStartIndex(), 4);
+  assert.deepEqual(host.hidden, []);
+  assert.ok(host.chat.every((m) => !m.is_system));
+  assert.deepEqual(tasks(calls), []);
+});
+
+test('read-only: discarding hides the session and extracts nothing', async () => {
+  await openChat(OPENING, { compaction_enabled: false });
+  await startReadOnly();
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+  const calls = scriptedModel(ANSWERS);
+
+  host.popup = () => 0; // Discard
+  const outcome = await endReadOnly('Elara', getChatCharacters());
+
+  assert.equal(outcome, 'discarded');
+  assert.equal(isFreshStart(), false);
+  assert.equal(getReadOnlyStartIndex(), null);
+  assert.deepEqual(host.hidden, [{ start: 4, end: 5, unhide: false }]);
+  assert.deepEqual(tasks(calls), []);
+  assert.equal(loadCharacterMemories('Elara').length, 0);
+});
+
+test('read-only: it cannot be switched off while a memory pass is running', async () => {
+  await openChat(OPENING, { compaction_enabled: false });
+  await startReadOnly();
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+
+  state.extractionRunning = true;
+  const outcome = await endReadOnly('Elara', getChatCharacters());
+  state.extractionRunning = false;
+
+  assert.equal(outcome, 'busy');
+  assert.equal(isFreshStart(), true);
+  assert.deepEqual(host.popups, [], 'the question is not asked');
 });

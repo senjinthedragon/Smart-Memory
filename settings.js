@@ -49,7 +49,6 @@ import { memory_sources, thinking_modes, fetchOllamaModels } from './generate.js
 import { runCompaction, injectSummary, loadAndInjectSummary } from './compaction.js';
 import {
   extractAndStoreMemories,
-  consolidateMemories,
   injectMemories,
   loadCharacterMemories,
   clearCharacterMemories,
@@ -58,10 +57,6 @@ import {
   saveRelationshipHistory,
   injectRelationshipHistory,
   isFreshStart,
-  setFreshStart,
-  getReadOnlyStartIndex,
-  setReadOnlyStartIndex,
-  getReadOnlyStartTime,
 } from './longterm.js';
 import {
   clearEpistemicKnowledge,
@@ -69,14 +64,9 @@ import {
   loadEpistemicKnowledge,
   saveEpistemicKnowledge,
 } from './epistemic.js';
-import { hideChatMessageRange } from '../../../../scripts/chats.js';
 import { generateRecap, displayRecap } from './recap.js';
-import {
-  extractSessionMemories,
-  injectSessionMemories,
-  clearSessionMemories,
-  purgeSessionMemoriesSince,
-} from './session.js';
+import { extractSessionMemories, injectSessionMemories, clearSessionMemories } from './session.js';
+import { startReadOnly, endReadOnly } from './read-only.js';
 import {
   summarizeScene,
   injectSceneHistory,
@@ -473,77 +463,6 @@ export function bindSettingsUI(ctrl) {
       return true;
     }
     return false;
-  }
-
-  /**
-   * Runs extraction on messages generated during the read-only window, then
-   * lifts the gate without purging or ghosting anything. Called when the user
-   * chooses to commit a read-only session rather than discard it.
-   *
-   * Session memories are already present (extraction was gated, not deleted).
-   * This function fills in the missing tiers: long-term, arcs, and profiles.
-   *
-   * @param {number} startIndex - Chat index where the read-only window began.
-   * @returns {Promise<void>}
-   */
-  async function commitReadOnlyWindow(startIndex) {
-    const context = getContext();
-    const settings = extension_settings[MODULE_NAME];
-    const windowMessages = (context.chat ?? [])
-      .slice(startIndex)
-      .filter((m) => m.mes && !m.is_system);
-
-    if (windowMessages.length === 0) return;
-
-    const characterName = getSelectedCharacterName();
-    const characterNames = (() => {
-      if (!context.groupId) return characterName ? [characterName] : [];
-      const group = context.groups?.find((g) => g.id === context.groupId);
-      if (!group) return characterName ? [characterName] : [];
-      return group.members
-        .filter((avatar) => !(group.disabled_members ?? []).includes(avatar))
-        .map((avatar) => context.characters.find((c) => c.avatar === avatar)?.name)
-        .filter(Boolean);
-    })();
-
-    setStatusMessage('Committing read-only session...');
-
-    for (const name of characterNames) {
-      if (settings.longterm_enabled) {
-        const nameWindow = context.groupId
-          ? windowMessages.filter((m) => m.is_user || m.name === name)
-          : windowMessages;
-        if (nameWindow.length > 0) {
-          await extractAndStoreMemories(name, nameWindow).catch((err) =>
-            console.error('[SmartMemory] Commit long-term extraction error:', err),
-          );
-          if (settings.consolidation_enabled) {
-            await consolidateMemories(name).catch((err) =>
-              console.error('[SmartMemory] Commit consolidation error:', err),
-            );
-          }
-        }
-      }
-      if (settings.profiles_enabled && name) {
-        await generateProfiles(name)
-          .then((profiles) => {
-            if (profiles) {
-              injectProfiles(name);
-              updateProfilesUI(profiles);
-            }
-          })
-          .catch((err) => console.error('[SmartMemory] Commit profile generation error:', err));
-      }
-    }
-
-    if (settings.arcs_enabled) {
-      await extractArcs(windowMessages).catch((err) =>
-        console.error('[SmartMemory] Commit arc extraction error:', err),
-      );
-    }
-
-    saveSettingsDebounced();
-    setStatusMessage('Session committed.');
   }
 
   // Prevent section-header enable checkboxes from toggling the <details> open/closed
@@ -1763,52 +1682,29 @@ export function bindSettingsUI(ctrl) {
   });
 
   $('#sm_read_only').on('change', async function () {
-    const val = $(this).prop('checked');
-    await setFreshStart(val);
-
-    if (val) {
-      // Record where this read-only window starts so we know which messages
-      // to ghost if the user disables it later. setReadOnlyStartIndex also
-      // records the current timestamp for session memory purging.
-      const context = getContext();
-      await setReadOnlyStartIndex(context.chat?.length ?? 0);
-      $('body').addClass('sm-read-only');
-    } else {
-      const startIndex = getReadOnlyStartIndex();
-      const startTime = getReadOnlyStartTime();
-      const context = getContext();
-      const endIndex = (context.chat?.length ?? 1) - 1;
-      const hasWindow = startIndex !== null && endIndex >= startIndex;
-
-      const commit = hasWindow
-        ? await callGenericPopup(
-            'Commit memories from this read-only session?\n\n' +
-              'Yes - Keep session memories and extract long-term memories from this window.\n' +
-              'No - Discard all memories and hide messages from this window.',
-            POPUP_TYPE.CONFIRM,
-          )
-        : false;
-
-      if (commit) {
-        // Lift the gate and process the window as if it had always been active.
-        await setReadOnlyStartIndex(null);
-        $('body').removeClass('sm-read-only');
-        await commitReadOnlyWindow(startIndex);
+    try {
+      if ($(this).prop('checked')) {
+        await startReadOnly();
       } else {
-        // Discard: purge session memories then ghost the messages.
-        if (startTime !== null) {
-          await purgeSessionMemoriesSince(startTime).catch((err) =>
-            console.error('[SmartMemory] Session memory purge failed:', err),
+        const outcome = await endReadOnly(getSelectedCharacterName(), getChatCharacters());
+        // The chat was switched while the question was open or the session
+        // was being read. The panel shows another chat now.
+        if (outcome === 'left') return;
+        if (outcome === 'busy') {
+          toastr.info(
+            'A memory pass is running. Switch read-only off when it has finished.',
+            'Smart Memory',
+            { timeOut: 5000, positionClass: 'toast-bottom-right' },
           );
         }
-        if (hasWindow) {
-          await hideChatMessageRange(startIndex, endIndex, false);
-        }
-        await setReadOnlyStartIndex(null);
-        $('body').removeClass('sm-read-only');
       }
+    } catch (err) {
+      showError('Read-only mode', err);
     }
 
+    // The box follows what is stored, not what was clicked: read-only stays
+    // on when the question was closed without an answer or a pass is running.
+    updateFreshStartUI(isFreshStart());
     await injectMemories(getSelectedCharacterName());
     await injectSessionMemories();
     updateSessionUI();

@@ -27,6 +27,13 @@ export const host = {
   // Model calls that have been started and not answered yet.
   inFlight: 0,
   saves: { metadata: 0, settings: 0 },
+  // Answers popups: (content, type, options) => 1 | 0 | null. Null here means
+  // every popup is confirmed.
+  popup: null,
+  // Every popup that was shown, in order: { content, type, options }.
+  popups: [],
+  // Every hideChatMessageRange call, in order: { start, end, unhide }.
+  hidden: [],
 };
 
 function clear(obj) {
@@ -55,6 +62,9 @@ export function resetHost(overrides = {}) {
   host.model = async () => '';
   host.inFlight = 0;
   host.saves = { metadata: 0, settings: 0 };
+  host.popup = null;
+  host.popups = [];
+  host.hidden = [];
   Object.assign(host, overrides);
 }
 
