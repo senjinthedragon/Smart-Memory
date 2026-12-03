@@ -33,6 +33,8 @@
  *                                 using ST's reasoning template list (main API path handled by ST itself)
  * generateMemorySummarize       - for summarization tasks (needs the full chat context)
  * fetchOllamaModels             - returns the list of models installed in a local Ollama instance
+ * findInstalledModel            - finds a configured model name in that list ("name" is "name:latest")
+ * looksLikeEmbeddingModel       - whether a model name is that of an embedding model
  * abortCurrentMemoryGeneration  - cancels any in-flight Ollama or OpenAI-compat fetch immediately
  * getMemoryCallTotals           - running count and total duration of memory model calls
  * getMemoryCallLog              - the most recent memory model calls with their timings
@@ -349,6 +351,42 @@ function getOllamaUrl() {
     /\/$/,
     '',
   );
+}
+
+/**
+ * Finds a configured model in the list of installed ones.
+ *
+ * Ollama treats a name without a tag as that name with ":latest", and lists
+ * every model with its tag. The default embedding model is stored as
+ * "nomic-embed-text" and listed as "nomic-embed-text:latest": the same model.
+ *
+ * @param {string} configured - The model name in the settings.
+ * @param {string[]} installed - Names as Ollama lists them.
+ * @returns {string|null} The name as it appears in the list, or null when it is not installed.
+ */
+export function findInstalledModel(configured, installed) {
+  const name = String(configured ?? '').trim();
+  if (!name) return null;
+  if (installed.includes(name)) return name;
+  // A tag is a colon in the last part of the name; "host:11434/model" has none.
+  const hasTag = name.slice(name.lastIndexOf('/') + 1).includes(':');
+  if (!hasTag && installed.includes(`${name}:latest`)) return `${name}:latest`;
+  if (name.endsWith(':latest') && installed.includes(name.slice(0, -':latest'.length))) {
+    return name.slice(0, -':latest'.length);
+  }
+  return null;
+}
+
+/**
+ * Whether a model name is that of an embedding model, going by the names the
+ * common ones carry. Used only to choose a sensible first suggestion: a chat
+ * model as embedding model works, slowly, and makes Ollama swap models in and
+ * out of memory on every pass.
+ * @param {string} name
+ * @returns {boolean}
+ */
+export function looksLikeEmbeddingModel(name) {
+  return /embed|minilm|(^|[/:_-])(bge|e5|gte)-|paraphrase/i.test(String(name ?? ''));
 }
 
 /**

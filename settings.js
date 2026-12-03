@@ -49,6 +49,8 @@ import {
   memory_sources,
   thinking_modes,
   fetchOllamaModels,
+  findInstalledModel,
+  looksLikeEmbeddingModel,
   abortCurrentMemoryGeneration,
 } from './generate.js';
 import { runCompaction, injectSummary, loadAndInjectSummary } from './compaction.js';
@@ -417,6 +419,26 @@ const SETTINGS_MIGRATIONS = [
       s.consolidation_enabled = s.longterm_consolidate;
     }
   },
+
+  // 1 -> 2: earlier versions replaced the configured Ollama embedding model
+  // with the first model in Ollama's list whenever the configured name was
+  // not found there, and the default "nomic-embed-text" never was: Ollama
+  // lists it as "nomic-embed-text:latest". That put a chat model in the
+  // embedding setting of anyone who had not picked a model by hand. Which
+  // model they meant cannot be known, so the setting is left alone and only
+  // marked. The panel points it out once (see the embedding section of
+  // bindSettingsUI).
+  (s) => {
+    const usesOllama = (s.embedding_source ?? 'ollama') === 'ollama';
+    if (
+      usesOllama &&
+      s.embedding_enabled !== false &&
+      s.embedding_model &&
+      !looksLikeEmbeddingModel(s.embedding_model)
+    ) {
+      s.embedding_model_suspect = true;
+    }
+  },
 ];
 
 /**
@@ -692,13 +714,49 @@ export function bindSettingsUI(ctrl) {
   }
 
   /**
-   * Fetches installed Ollama models and populates the model dropdown.
-   * On success: shows the select and hides the manual text input.
-   * On failure: hides the select and reveals the manual text input so users
-   * who cannot reach Ollama from their browser (e.g. accessing ST remotely
-   * via a different address) can still type a model name directly.
+   * Fills a model dropdown from the list of installed models and selects the
+   * configured one.
+   *
+   * A configured model that is not in the list stays configured and is shown
+   * as "(not installed)". It used to be replaced by the first model in the
+   * list and saved, which silently changed the model: the default embedding
+   * model "nomic-embed-text" never matched Ollama's "nomic-embed-text:latest"
+   * and became whatever chat model sorted first.
+   *
+   * @param {jQuery} $select
+   * @param {string[]} models - Installed model names.
+   * @param {string} configured - The model in the settings.
+   * @param {function(string): boolean} suggestable - Which models may be picked when nothing is
+   *   configured.
+   * @returns {string} The model that is selected now ('' when there is none).
    */
-  async function refreshOllamaModels() {
+  function fillModelSelect($select, models, configured, suggestable) {
+    $select.empty();
+    if (models.length === 0 && !configured) {
+      $select.append('<option value="">No models found</option>');
+      return '';
+    }
+    for (const name of models) $select.append($('<option>', { value: name, text: name }));
+
+    let chosen = findInstalledModel(configured, models);
+    if (!chosen && configured) {
+      $select.prepend($('<option>', { value: configured, text: `${configured} (not installed)` }));
+      chosen = configured;
+    }
+    if (!chosen) chosen = models.find(suggestable) ?? '';
+    if (!chosen) $select.prepend('<option value="">Choose a model</option>');
+    $select.val(chosen);
+    return chosen;
+  }
+
+  /**
+   * Fetches installed Ollama models and populates the memory model dropdown.
+   * Falls back to the manual text input when Ollama cannot be reached.
+   * @param {object} [options]
+   * @param {boolean} [options.quiet=false] - No error toast. For the refresh at page load: an
+   *   Ollama that is not running is then not news, and the manual field says the rest.
+   */
+  async function refreshOllamaModels({ quiet = false } = {}) {
     const $select = $('#sm_ollama_model');
     const $manual = $('#sm_ollama_model_manual');
     const $btn = $('#sm_ollama_refresh');
@@ -706,16 +764,14 @@ export function bindSettingsUI(ctrl) {
     $btn.prop('disabled', true);
     try {
       const models = await fetchOllamaModels();
-      $select.empty();
-      if (models.length === 0) {
-        $select.append('<option value="">No models found</option>');
-      } else {
-        models.forEach((name) => {
-          $select.append($('<option>', { value: name, text: name }));
-        });
-        const best = models.includes(prevModel) ? prevModel : models[0];
-        $select.val(best);
-        extension_settings[MODULE_NAME].ollama_model = best;
+      const chosen = fillModelSelect(
+        $select,
+        models,
+        prevModel,
+        (name) => !looksLikeEmbeddingModel(name),
+      );
+      if (chosen !== (prevModel ?? '')) {
+        extension_settings[MODULE_NAME].ollama_model = chosen;
         saveSettingsDebounced();
       }
       // Fetch succeeded - use the dropdown and hide the manual fallback.
@@ -723,10 +779,12 @@ export function bindSettingsUI(ctrl) {
       $manual.hide();
       $btn.show();
     } catch (err) {
-      toastr.error(
-        `Could not reach Ollama at ${extension_settings[MODULE_NAME].ollama_url || 'http://localhost:11434'}. Is it running?`,
-        'Smart Memory',
-      );
+      if (!quiet) {
+        toastr.error(
+          `Could not reach Ollama at ${extension_settings[MODULE_NAME].ollama_url || 'http://localhost:11434'}. Is it running?`,
+          'Smart Memory',
+        );
+      }
       console.error('[SmartMemory] Ollama model fetch failed:', err);
       // Fetch failed - reveal the manual text input and hide the refresh
       // button (it would just fail again until Ollama is reachable).
@@ -742,8 +800,10 @@ export function bindSettingsUI(ctrl) {
    * Fetches installed Ollama models and populates the embedding model dropdown.
    * Uses the embedding-specific URL so users can point embeddings at a separate
    * Ollama instance. Falls back to the manual text input on failure.
+   * @param {object} [options]
+   * @param {boolean} [options.quiet=false] - No error toast (page load).
    */
-  async function refreshEmbeddingModels() {
+  async function refreshEmbeddingModels({ quiet = false } = {}) {
     const $select = $('#sm_embedding_model');
     const $manual = $('#sm_embedding_model_manual');
     const $btn = $('#sm_embedding_refresh');
@@ -752,25 +812,22 @@ export function bindSettingsUI(ctrl) {
     $btn.prop('disabled', true);
     try {
       const models = await fetchOllamaModels(embeddingUrl);
-      $select.empty();
-      if (models.length === 0) {
-        $select.append('<option value="">No models found</option>');
-      } else {
-        models.forEach((name) => {
-          $select.append($('<option>', { value: name, text: name }));
-        });
-        const best = models.includes(prevModel) ? prevModel : models[0];
-        $select.val(best);
-        extension_settings[MODULE_NAME].embedding_model = best;
+      // With nothing configured only an embedding model is suggested, never
+      // a chat model.
+      const chosen = fillModelSelect($select, models, prevModel, looksLikeEmbeddingModel);
+      if (chosen !== (prevModel ?? '')) {
+        extension_settings[MODULE_NAME].embedding_model = chosen;
         clearEmbeddingFailed();
-        updateEmbeddingNotice();
         saveSettingsDebounced();
       }
+      updateEmbeddingNotice();
       $select.show();
       $manual.hide();
       $btn.show();
     } catch (err) {
-      toastr.error(`Could not reach Ollama at ${embeddingUrl}. Is it running?`, 'Smart Memory');
+      if (!quiet) {
+        toastr.error(`Could not reach Ollama at ${embeddingUrl}. Is it running?`, 'Smart Memory');
+      }
       console.error('[SmartMemory] Embedding model fetch failed:', err);
       $select.hide();
       $manual.val(prevModel ?? '').show();
@@ -791,8 +848,10 @@ export function bindSettingsUI(ctrl) {
       if (source === memory_sources.ollama && !extension_settings[MODULE_NAME].ollama_model) {
         refreshOllamaModels();
       }
-      // Re-evaluate auto-detected hardware profile label when source changes.
+      // Re-evaluate the auto-detected hardware profile when the source
+      // changes: its label, and the rows only one of the profiles shows.
       updateProfileLabel();
+      syncProfileGating();
     });
 
   updateSourceSections(currentSource);
@@ -837,7 +896,7 @@ export function bindSettingsUI(ctrl) {
 
   // Populate Ollama model list on load if Ollama is already selected.
   if (currentSource === memory_sources.ollama) {
-    refreshOllamaModels();
+    refreshOllamaModels({ quiet: true });
   }
 
   // Ollama refresh button
@@ -2483,7 +2542,19 @@ export function bindSettingsUI(ctrl) {
   // Refresh button and auto-load on settings open (Ollama only).
   $('#sm_embedding_refresh').on('click', () => refreshEmbeddingModels());
   if (s.embedding_enabled && (s.embedding_source ?? 'ollama') === 'ollama') {
-    refreshEmbeddingModels();
+    refreshEmbeddingModels({ quiet: true });
+  }
+
+  // Set once by a settings migration when the embedding model looks like a
+  // chat model that an earlier version selected by itself.
+  if (s.embedding_model_suspect) {
+    delete s.embedding_model_suspect;
+    saveSettingsDebounced();
+    toastr.warning(
+      `The embedding model is set to "${s.embedding_model}", which looks like a chat model. Earlier versions could select one by mistake, and that makes every memory pass slower. Check Embeddings in the Smart Memory settings; the usual choice is nomic-embed-text.`,
+      'Smart Memory',
+      { timeOut: 0, extendedTimeOut: 0, closeButton: true },
+    );
   }
 
   $('#sm_embedding_keep')

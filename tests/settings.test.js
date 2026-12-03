@@ -79,3 +79,45 @@ test('values the user set are left alone, and missing keys are filled in', () =>
   assert.equal(settings().session_max_memories, 12);
   assert.equal(settings().longterm_enabled, defaultSettings.longterm_enabled);
 });
+
+test('an embedding setting that holds a chat model is marked, once, and left as it is', () => {
+  resetHost();
+  // What earlier versions left behind: the first model in Ollama's list.
+  host.extension_settings[MODULE_NAME] = {
+    settings_version: 1,
+    embedding_enabled: true,
+    embedding_model: 'gemma4:e4b-it-q4_K_M',
+  };
+
+  loadSettings();
+
+  const s = host.extension_settings[MODULE_NAME];
+  assert.equal(s.embedding_model, 'gemma4:e4b-it-q4_K_M', 'the model is not changed');
+  assert.equal(s.embedding_model_suspect, true);
+
+  // The panel shows its notice and removes the mark. It does not come back.
+  delete s.embedding_model_suspect;
+  loadSettings();
+  assert.equal(s.embedding_model_suspect, undefined);
+});
+
+test('an embedding model, another source, or a fresh install is not marked', () => {
+  for (const stored of [
+    { settings_version: 1, embedding_model: 'nomic-embed-text:latest' },
+    { settings_version: 1, embedding_model: 'mxbai-embed-large' },
+    { settings_version: 1, embedding_source: 'openai_compatible', embedding_model: 'my-model' },
+    { settings_version: 1, embedding_enabled: false, embedding_model: 'gemma4:e4b' },
+    {},
+  ]) {
+    resetHost();
+    host.extension_settings[MODULE_NAME] = structuredClone(stored);
+
+    loadSettings();
+
+    assert.equal(
+      host.extension_settings[MODULE_NAME].embedding_model_suspect,
+      undefined,
+      JSON.stringify(stored),
+    );
+  }
+});

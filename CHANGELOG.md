@@ -369,6 +369,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the empty template boxes had the same gap and a stray `\n`.
 - Tooltips referred to "Catch Up"; the button is called Memorize Chat. The
   embedding API key field no longer shows the key as plain text.
+- **The embedding model could silently become a chat model.** When the
+  settings page loaded, a configured Ollama model that was not found in
+  Ollama's list was replaced by the first model in the list, and saved. The
+  default embedding model `nomic-embed-text` was never found, because Ollama
+  lists it as `nomic-embed-text:latest`, so on a default setup the embedding
+  setting ended up holding whichever model sorted first, usually a chat
+  model. Embedding with a chat model is slow, and when it is not the memory
+  model, Ollama swaps the two in and out of memory on every pass. The same
+  replacement applied to the memory model when its name was not in the list.
+  Now a name without a tag matches its `:latest` entry, and a model that is
+  not installed stays selected and is shown as "(not installed)".
+  **If you use Ollama for embeddings, check the Embeddings section**: if it
+  shows a chat model, select your embedding model again. Smart Memory shows
+  a one-time notice when the stored setting looks affected.
+- Switching the Memory LLM source did not update the settings rows that
+  depend on the hardware profile until the page was reloaded.
+- An unreachable Ollama no longer raises an error message on every page
+  load. The message still appears when you press Refresh.
 
 ### Changed
 

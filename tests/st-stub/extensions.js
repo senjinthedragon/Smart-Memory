@@ -28,6 +28,8 @@ export function getContext() {
   };
 }
 
-export async function renderExtensionTemplateAsync() {
-  return '';
+// Under Node there is no page to put the settings panel in. The browser
+// harness (dev/browser-harness) sets host.renderTemplate to get the real one.
+export async function renderExtensionTemplateAsync(...args) {
+  return host.renderTemplate ? host.renderTemplate(...args) : '';
 }
