@@ -38,6 +38,7 @@
  * setStatusMessage        - updates the status bar text in the settings panel header
  * setContinuityBadge      - updates the contradiction count badge in the header
  * showContinuityResult    - shows the outcome of a continuity check in the result box
+ * clearContinuityResult   - empties that box (it belongs to the chat it was filled for)
  * showQueuedRepair        - adds the "correction queued" block to the result box
  * startActivityLoader     - shows the sticky "working" toast, if the setting is on
  * stopActivityLoader      - removes that toast
@@ -475,6 +476,15 @@ export function showContinuityResult(contradictions) {
   const $ul = $('<ul>');
   contradictions.forEach((c) => $ul.append($('<li>').text(c)));
   $result.append($ul).show();
+}
+
+/**
+ * Empties the continuity result box. What it shows was found in one chat,
+ * and the "Cancel correction" button in it acts on the chat that is open,
+ * so it must not stay when another chat is opened.
+ */
+export function clearContinuityResult() {
+  $('#sm_continuity_result').hide().empty().removeClass('sm_continuity_clean sm_continuity_warn');
 }
 
 /**

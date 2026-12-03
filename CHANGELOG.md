@@ -75,6 +75,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A continuity result stayed in the panel after another chat was
+  opened.** The list of contradictions and the "Correction queued" block
+  with its Cancel button were only replaced by the next check, so the new
+  chat showed the previous chat's findings. The stored correction itself
+  was never carried over, it belongs to its chat. The box is now emptied
+  on every chat change, like the badge in the header. Reported by Senjin.
 - **The panel could be drawn over what follows it on the Extensions
   page.** SillyTavern stops a drawer's slide animation when its header is
   clicked again before the slide has finished, and a stopped slide leaves

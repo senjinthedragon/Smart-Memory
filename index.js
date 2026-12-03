@@ -138,6 +138,7 @@ import {
   updatePerChatUI,
   updateEmbeddingNotice,
   setContinuityBadge,
+  clearContinuityResult,
   startActivityLoader,
   stopActivityLoader,
   showSearchResults,
@@ -328,6 +329,7 @@ async function onChatChangedImpl() {
   state.respondedThisRound = new Set();
   state.selectedGroupCharacter = null;
   setContinuityBadge(null);
+  clearContinuityResult();
   setStatusMessage('');
   // Initialise to the current chat length so the first CHARACTER_MESSAGE_RENDERED
   // after a chat load is not mistaken for a new message when the user swipes
