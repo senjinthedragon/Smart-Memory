@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { host, resetHost, resetChat, startExtension, settle, makeChat } from './st-stub/host.mjs';
 import { eventSource } from './st-stub/script.js';
 import { scriptedModel, tasks } from './st-stub/model.mjs';
-import { MODULE_NAME, META_KEY } from '../constants.js';
+import { MODULE_NAME, META_KEY, PROMPT_KEY_LONG, PROMPT_KEY_UNIFIED } from '../constants.js';
 import { defaultSettings } from '../settings.js';
 import { loadCharacterMemories } from '../longterm.js';
 
@@ -207,8 +207,10 @@ test('solo: switching chats in the middle of a pass stops it before the next tie
   const calls = scriptedModel({
     ...ANSWERS,
     longterm: async () => {
-      // The user opens another chat while the long-term call is running.
+      // The user opens a chat with another character while the long-term
+      // call is running.
       host.chatId = 'chat-2';
+      host.name2 = 'Finn';
       host.chat = makeChat(['Different chat.', 'Different reply.']);
       host.chatMetadata = {};
       await eventSource.emit('CHAT_CHANGED');
@@ -227,6 +229,27 @@ test('solo: switching chats in the middle of a pass stops it before the next tie
   // Nothing of the old chat's pass was written into the chat that is now open.
   assert.equal(host.chatMetadata[META_KEY]?.storyArcs, undefined);
   assert.equal(host.chatMetadata[META_KEY]?.lastExtractCutoff, undefined);
+  // The memories were stored for the character they belong to, and are not
+  // in the prompt of the chat that is open now.
+  assert.equal(loadCharacterMemories('Elara').length, 2);
+  assert.ok(!(host.prompts[PROMPT_KEY_LONG]?.value ?? '').includes('burn scar'));
+});
+
+test('solo: in unified mode a scene break rebuilds the single block at once', async () => {
+  await openChat(OPENING, {
+    scene_min_messages: 2,
+    unified_injection: true,
+    session_extract_every: 5,
+    longterm_extract_every: 5,
+  });
+  scriptedModel(ANSWERS);
+
+  await playTurn('Lead the way.', '***\n\nThe harbour road was empty when they reached it.');
+
+  // The scene summary is in the unified block, and its own slot is empty, so
+  // it is in the prompt once.
+  assert.ok(host.prompts[PROMPT_KEY_UNIFIED].value.includes('They spoke at the forge'));
+  assert.equal(host.prompts.smart_memory_scenes.value, '');
 });
 
 // ---- Group -----------------------------------------------------------------
@@ -285,4 +308,11 @@ test('group: one round extracts session once and long-term once per member who s
   assert.ok(loadCharacterMemories('Finn').some((m) => m.content.includes('carves wood')));
   assert.ok(loadCharacterMemories('Elara').some((m) => m.content.includes('burn scar')));
   assert.ok(!loadCharacterMemories('Elara').some((m) => m.content.includes('carves wood')));
+  // A memory that was injected after a real reply is counted as used, for
+  // every member and not only in solo chats.
+  assert.ok(loadCharacterMemories('Finn').some((m) => (m.retrieval_count ?? 0) > 0));
+  // After the round the slots hold the member the panel shows (the first
+  // member until another is selected), not whoever replied last.
+  assert.ok(host.prompts[PROMPT_KEY_LONG].value.includes('burn scar'));
+  assert.ok(!host.prompts[PROMPT_KEY_LONG].value.includes('carves wood'));
 });

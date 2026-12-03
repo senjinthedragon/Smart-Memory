@@ -38,6 +38,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a position and survives reloads. Chats that already hold a wrong scene
   keep it until it is pushed out by new ones or deleted in the Scene History
   panel; Memorize Chat rebuilds the list.
+- **Switching chats during a memory pass no longer puts the previous
+  character's memories into the new chat's prompt.** A pass that was
+  waiting on the model when you opened another chat carried on when the
+  answer arrived: it injected the long-term memories and relationship
+  history of the character you had just left, refreshed the panels with
+  that character's data, and cleared a continuity correction queued for
+  the chat you opened. The next reply in the new chat was then written with
+  the wrong character's memories. With a slow local model a pass takes
+  minutes, so this was easy to run into. A pass now checks after every
+  model call whether its chat is still the open one and stops if it is not.
+  What it had already extracted stays stored with the character it belongs
+  to.
+- **Unified injection: a new summary or scene summary no longer appears
+  twice in solo chats.** With "single block" injection on, a summary update
+  or a scene break wrote the new text into its own slot and left the old
+  text in the single block, so the prompt held both until the next memory
+  pass rebuilt the block. Group chats already rebuilt it at once.
+- **Group chats: long-term memories now record that they were used.** Each
+  memory keeps a count of how often it was injected after a real reply,
+  and that count is part of what decides which memories stay when space
+  runs out. In group chats the count never moved, so a member's most used
+  memories had no advantage over ones that were never relevant.
 - **Switching chats during Memorize Chat no longer copies one chat's
   memories into another.** The run only looked at a shared "cancelled"
   flag at the start of each chunk. Opening another chat while it worked
@@ -134,11 +156,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   discarded summaries. Scene breaks are now found first and only the
   newest scenes are summarised. Perspectives & Secrets still reads every
   scene.
-- **The memory tiers are now covered by automated tests.** A small fake
-  SillyTavern lets the real extraction, consolidation, profile and
-  injection code run under `npm test` with a scripted model. Nothing
-  changes for users. It guards the fixes in this release and the
-  restructuring that follows.
+- **The memory tiers and the per-turn pipeline are covered by automated
+  tests.** A small fake SillyTavern lets the real extraction,
+  consolidation, profile and injection code run under `npm test` with a
+  scripted model, and lets whole turns be played through the real event
+  handlers: solo turns, swipes, deletions, scene breaks, chat switches in
+  the middle of a pass, group rounds. Nothing changes for users. It guards
+  the fixes in this release and the restructuring.
+- **Solo and group chats run the same pipeline.** The work done after a
+  reply (summary update, scene detection, the extraction pass, profile
+  regeneration, the continuity check) existed twice, once for solo chats
+  and once for group chats, and the two copies had drifted apart. That is
+  where the three fixes above for chat switches, unified injection and
+  group memory counts come from. There is now one pipeline in
+  `pipeline.js`, driven by a list of the characters who replied, and
+  `index.js` is down from 2300 lines to about 1000.
+- **The automatic continuity check shows its findings in group chats.**
+  On Profile B the check after each round only updated the badge in the
+  panel header. It now fills the result box with the contradictions it
+  found, and with the queued correction and its Cancel button, the same as
+  in a solo chat.
 - **Internal restructuring.** The flags and counters the per-turn
   pipeline shares (what is running, when a pass is due, which group member
   the panel shows) live in their own module, `pipeline-state.js`, instead

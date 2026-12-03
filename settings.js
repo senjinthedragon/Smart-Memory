@@ -132,6 +132,7 @@ import {
   reinjectAfterBudgetChange,
   autoTuneBudgets,
 } from './budgets.js';
+import { getStableExtractionWindowWithFallback } from './pipeline.js';
 import { showMemoryGraph } from './graph.js';
 import {
   setStatusMessage,
@@ -465,8 +466,7 @@ function showError(operation, err) {
  * Each control reads from extension_settings[MODULE_NAME] on mount and writes
  * back on change, calling saveSettingsDebounced() to persist.
  *
- * @param {Object} ctrl - Callbacks from index.js: clearAllInjections,
- *   onChatChanged, getStableExtractionWindowWithFallback.
+ * @param {Object} ctrl - Callbacks from index.js: clearAllInjections, onChatChanged.
  */
 export function bindSettingsUI(ctrl) {
   const s = extension_settings[MODULE_NAME];
@@ -1849,7 +1849,7 @@ export function bindSettingsUI(ctrl) {
     setStatusMessage(`Extracting memories for ${characterName}...`);
     try {
       const context = getContext();
-      const recentMessages = ctrl.getStableExtractionWindowWithFallback(context.chat, 20);
+      const recentMessages = getStableExtractionWindowWithFallback(context.chat, 20);
       const count = await extractAndStoreMemories(characterName, recentMessages, setStatusMessage);
       saveSettingsDebounced();
       updateLongTermUI(characterName);
@@ -1965,7 +1965,7 @@ export function bindSettingsUI(ctrl) {
     setStatusMessage('Extracting session memories...');
     try {
       const context = getContext();
-      const recentMessages = ctrl.getStableExtractionWindowWithFallback(context.chat, 40);
+      const recentMessages = getStableExtractionWindowWithFallback(context.chat, 40);
       const count = await extractSessionMemories(recentMessages);
       await injectSessionMemories();
       updateSessionUI();
@@ -2157,7 +2157,7 @@ export function bindSettingsUI(ctrl) {
     setStatusMessage('Extracting story arcs...');
     try {
       const context = getContext();
-      const recentMessages = ctrl.getStableExtractionWindowWithFallback(context.chat, 100);
+      const recentMessages = getStableExtractionWindowWithFallback(context.chat, 100);
       const count = await extractArcs(recentMessages);
       injectArcs();
       updateArcsUI();
@@ -2298,10 +2298,7 @@ export function bindSettingsUI(ctrl) {
 
       // Use the stable window first so an in-progress trailing swipe candidate
       // is not ingested during catch-up.
-      const stableChat = ctrl.getStableExtractionWindowWithFallback(
-        context.chat,
-        context.chat.length,
-      );
+      const stableChat = getStableExtractionWindowWithFallback(context.chat, context.chat.length);
 
       // Filter to real messages only so system/hidden entries don't inflate
       // the chunk count or confuse the model.

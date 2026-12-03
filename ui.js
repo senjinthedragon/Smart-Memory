@@ -28,6 +28,10 @@
  * updateTokenDisplay      - refreshes the token usage bar chart
  * setStatusMessage        - updates the status bar text in the settings panel header
  * setContinuityBadge      - updates the contradiction count badge in the header
+ * showContinuityResult    - shows the outcome of a continuity check in the result box
+ * showQueuedRepair        - adds the "correction queued" block to the result box
+ * startActivityLoader     - shows the sticky "working" toast, if the setting is on
+ * stopActivityLoader      - removes that toast
  * showSearchResults       - renders a dismissible modal with /sm-search results
  * initTooltips            - wires up the floating tooltip on .sm-info elements
  * updateShortTermUI       - syncs the short-term summary textarea
@@ -424,6 +428,81 @@ export function setContinuityBadge(count) {
       .text(`${count} conflict${count === 1 ? '' : 's'}`)
       .show();
   }
+}
+
+/**
+ * Shows the outcome of a continuity check in the result box of the panel:
+ * a "no contradictions" line, or the list of contradictions found.
+ * @param {string[]} contradictions - As returned by checkContinuity.
+ */
+export function showContinuityResult(contradictions) {
+  const $result = $('#sm_continuity_result');
+  $result.empty().removeClass('sm_continuity_clean sm_continuity_warn');
+  if (contradictions.length === 0) {
+    $result.addClass('sm_continuity_clean').text('No contradictions found.').show();
+    return;
+  }
+  $result.addClass('sm_continuity_warn');
+  $result.append('<b>Contradictions found:</b>');
+  const $ul = $('<ul>');
+  contradictions.forEach((c) => $ul.append($('<li>').text(c)));
+  $result.append($ul).show();
+}
+
+/**
+ * Adds the "correction queued" block to the continuity result box, with a
+ * button to cancel the correction before the next reply uses it.
+ * @param {string|null} note - The correction that was queued, or null if generating it failed.
+ * @param {function(): void} [onCancel] - Called when the user cancels the correction.
+ */
+export function showQueuedRepair(note, onCancel = null) {
+  const $result = $('#sm_continuity_result');
+  if (!note) {
+    $result.append(
+      $('<p class="sm_repair_queued">').text('Correction could not be generated - check console.'),
+    );
+    return;
+  }
+  const $block = $('<div class="sm_repair_queued">');
+  $block.append($('<p>').text('Correction queued for next response:'));
+  $block.append($('<p class="sm_repair_note">').text(note));
+  const $cancel = $('<button class="menu_button sm_repair_cancel">Cancel correction</button>');
+  $cancel.on('click', () => {
+    $block.remove();
+    onCancel?.();
+  });
+  $block.append($cancel);
+  $result.append($block);
+}
+
+/**
+ * Shows a sticky toastr notification if the activity indicator setting is enabled.
+ * Returns the toast element so it can be cleared when the operation finishes.
+ * Returns null if the setting is off.
+ * @param {object} settings - The Smart Memory settings object.
+ * @param {string} [message] - Status text to display.
+ * @returns {JQuery|null}
+ */
+export function startActivityLoader(settings, message = 'Processing...') {
+  if (!(settings.show_activity_indicator ?? true)) return null;
+  return toastr.info(message, 'Smart Memory', {
+    timeOut: 0,
+    extendedTimeOut: 0,
+    tapToDismiss: false,
+  });
+}
+
+/**
+ * Clears the toast returned by startActivityLoader.
+ * Safe to call with null (when the setting was off).
+ * @param {JQuery|null} handle
+ */
+export function stopActivityLoader(handle) {
+  // Use direct DOM removal rather than toastr.clear() - toastr's clear()
+  // resolves by queue position rather than by element identity, which causes
+  // it to dismiss the wrong toast when multiple toasts exist concurrently
+  // (e.g. a continuity check toast still lingering when extraction starts).
+  if (handle) handle.remove();
 }
 
 /**
