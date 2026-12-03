@@ -16,6 +16,7 @@ import { scriptedModel, tasks } from './st-stub/model.mjs';
 import { MODULE_NAME, META_KEY, PROMPT_KEY_LONG, PROMPT_KEY_UNIFIED } from '../constants.js';
 import { defaultSettings } from '../settings.js';
 import { loadCharacterMemories } from '../longterm.js';
+import { clearSessionMemories, injectSessionMemories } from '../session.js';
 import { SlashCommandParser } from './st-stub/slash-commands/SlashCommandParser.js';
 import { state, getChatCharacters } from '../pipeline-state.js';
 import { runMemorizeChat, cancelMemorizeChat, isMemorizeRunning } from '../memorize.js';
@@ -253,6 +254,25 @@ test('solo: in unified mode a scene break rebuilds the single block at once', as
   // it is in the prompt once.
   assert.ok(host.prompts[PROMPT_KEY_UNIFIED].value.includes('They spoke at the forge'));
   assert.equal(host.prompts.smart_memory_scenes.value, '');
+});
+
+test('unified mode: a panel action that changes one tier is in the block by the next reply', async () => {
+  await openChat(OPENING, { unified_injection: true });
+  scriptedModel(ANSWERS);
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+  assert.ok(host.prompts[PROMPT_KEY_UNIFIED].value.includes('The forge is dim'));
+
+  // What "Clear Chat Context" does for the session tier: clear it and call
+  // its injector. Nothing rebuilds the block.
+  await clearSessionMemories();
+  await injectSessionMemories();
+  assert.ok(host.prompts[PROMPT_KEY_UNIFIED].value.includes('The forge is dim'), 'stale for now');
+
+  // The next generation starts: the block is rebuilt before the prompt is read.
+  await eventSource.emit('GENERATION_STARTED', 'normal', {}, false);
+
+  assert.ok(!host.prompts[PROMPT_KEY_UNIFIED].value.includes('The forge is dim'));
+  assert.ok(host.prompts[PROMPT_KEY_UNIFIED].value.includes('burn scar'), 'other tiers stay');
 });
 
 // ---- Group -----------------------------------------------------------------

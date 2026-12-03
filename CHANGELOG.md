@@ -55,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a scene break wrote the new text into its own slot and left the old
   text in the single block, so the prompt held both until the next memory
   pass rebuilt the block. Group chats already rebuilt it at once.
+- **Unified injection: changes made in the panel reach the prompt with
+  the next reply.** With "single block" injection on, switching a tier
+  off, editing or deleting a memory, changing a template, Clear Chat
+  Context and Fresh Start all updated the tier's own slot and left the
+  single block as it was. The old text stayed in the prompt, sometimes
+  next to the new text, until the next memory pass rebuilt the block. The
+  block is now rebuilt at the start of every generation.
 - **Unified injection in group chats: each member now gets their own
   memories, and gets them once.** With "single block" injection on, the
   block was only rebuilt at the end of a round, for the member selected in

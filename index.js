@@ -739,6 +739,15 @@ jQuery(async function () {
     if (recapRunningForChat !== null) recapSuppressed = true;
   });
   eventSource.on(event_types.GENERATION_STARTED, (type, _options, dryRun) => {
+    // Unified mode: build the single block from the slots as they are now,
+    // before SillyTavern reads them for this prompt. The injectors only write
+    // their own slot, and many panel actions (switching a tier off, editing
+    // or deleting a memory, clearing the chat's context) call one injector
+    // and nothing else. Without this the block would keep its old content
+    // next to the freshly written slot until the next memory pass. Done for
+    // dry runs too: the Prompt Manager's token counts should match.
+    if (getSettings().enabled) maybeInjectUnified();
+
     // A dry run only assembles the prompt (the Prompt Manager does this every
     // time it re-renders on chat completion APIs). No message follows it, so
     // MESSAGE_RECEIVED never clears the flag: the next real reply would be
