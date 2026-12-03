@@ -819,3 +819,23 @@ test('/sm-summarize: a summary that arrives after a chat switch is not put in th
   assert.equal(state.compactionRunning, true, "the new chat's flag is left alone");
   state.compactionRunning = false;
 });
+
+test('panel: switching a tier off takes it out of the prompt without waiting for a pass', async () => {
+  await openChat(OPENING);
+  scriptedModel(ANSWERS);
+  await trigger('#sm_extract_session_now');
+  assert.ok(host.prompts[PROMPT_KEY_SESSION].value.length > 0);
+
+  // What the checkbox handler does, followed by the panel-wide listener.
+  host.extension_settings[MODULE_NAME].session_enabled = false;
+  await trigger('#smart_memory_settings', 'change input');
+  await sleep(500);
+
+  assert.equal(host.prompts[PROMPT_KEY_SESSION].value, '');
+
+  host.extension_settings[MODULE_NAME].session_enabled = true;
+  await trigger('#smart_memory_settings', 'change input');
+  await sleep(500);
+
+  assert.ok(host.prompts[PROMPT_KEY_SESSION].value.length > 0, 'and back in when switched on');
+});

@@ -372,6 +372,13 @@ function applySettingsMode(mode) {
   }
 }
 
+// Typing in the panel re-injects once the typing has paused this long.
+const REINJECT_DELAY_MS = 400;
+
+// Parts of the panel where a field holds stored content, not a setting.
+const CONTENT_EDITORS =
+  '.sm_memory_item, .sm_arc_item, .sm_add_memory_form, .sm_state_card_editor, #sm_relationship_add_form';
+
 // ---- Settings loading and migration -------------------------------------
 
 // One function per settings version, oldest first. Entry N takes stored
@@ -2890,5 +2897,24 @@ export function bindSettingsUI(ctrl) {
       wide: false,
       large: false,
     });
+  });
+
+  // ---- Any setting changed: bring the prompt up to date ------------------
+  // Nearly every setting decides what goes into the prompt, or where. The
+  // handlers above store the new value; this puts it into effect, so that a
+  // tier switched off, a moved injection position or an edited template does
+  // not wait for the next memory pass. One listener for the whole panel: the
+  // re-inject used to be a line in each handler, and about half of them did
+  // not have it.
+  let reinjectTimer = null;
+  $('#smart_memory_settings').on('change input', 'input, select, textarea', function (e) {
+    // Editors for stored content save and inject through their own buttons.
+    if (e?.target?.closest?.(CONTENT_EDITORS)) return;
+    clearTimeout(reinjectTimer);
+    reinjectTimer = setTimeout(() => {
+      // A pass that is running injects everything itself when it is done.
+      if (state.extractionRunning || isMemorizeRunning()) return;
+      reinjectAfterBudgetChange(getSelectedCharacterName()).catch(console.error);
+    }, REINJECT_DELAY_MS);
   });
 }

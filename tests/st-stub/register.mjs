@@ -85,7 +85,10 @@ function element(selector) {
   const proxy = new Proxy(function () {}, {
     get(_target, prop) {
       if (prop === 'on') {
-        return (event, handler) => {
+        // .on(event, handler), or the delegated .on(event, filter, handler).
+        // The filter is not applied: a test triggers the handler directly.
+        return (event, ...rest) => {
+          const handler = rest.at(-1);
           if (typeof handler === 'function') {
             globalThis.__stHandlers.set(`${selector} ${event}`, handler);
           }

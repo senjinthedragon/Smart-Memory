@@ -409,6 +409,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every script. English text is split exactly as before. Languages written
   without spaces between words (Chinese, Japanese, Thai) are still matched
   poorly: a whole phrase counts as one word there.
+- **Many settings only took effect after the next memory pass.** Switching
+  short-term memory off or on, changing an injection position, depth, role
+  or template, the macros toggle and the group member selector stored the
+  new value but left the prompt as it was until a pass happened to refresh
+  it. Every change in the settings panel now updates the prompt right away.
 
 ### Changed
 
