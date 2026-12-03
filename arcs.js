@@ -199,6 +199,31 @@ export async function saveArcs(arcs) {
 }
 
 /**
+ * A pinned list without the copies of one arc.
+ *
+ * The copies are the entries with exactly the arc's text. Only when there is
+ * none (the arc was reworded after it was pinned) are near-duplicates taken
+ * instead. Matching by similarity alone would remove every pinned thread that
+ * resembles the arc: two threads about the same people can be close enough,
+ * and deleting one would silently unpin the other.
+ *
+ * @param {Array<{content: string}>} persistent - The pinned arcs of a character or group.
+ * @param {string} content - The arc's text.
+ * @returns {Promise<Array>} The entries that stay.
+ */
+async function withoutPinnedCopies(persistent, content) {
+  if (persistent.some((p) => p.content === content)) {
+    return persistent.filter((p) => p.content !== content);
+  }
+  const kept = [];
+  for (const p of persistent) {
+    // Comparing can ask the embedding server.
+    if (!(await arcIsDuplicate(p.content, content))) kept.push(p);
+  }
+  return kept;
+}
+
+/**
  * Removes a single arc by its index in the arc array.
  * A pinned arc is also removed from where it is pinned, the group in a group
  * chat and the character otherwise, so it does not come back when a chat is
@@ -217,11 +242,7 @@ export async function deleteArc(index, characterName = null, groupId = null) {
     const persistent = groupId
       ? loadGroupPersistentArcs(groupId)
       : loadPersistentArcs(characterName);
-    const filtered = [];
-    for (const p of persistent) {
-      // Comparing can ask the embedding server.
-      if (!(await arcIsDuplicate(p.content, arc.content))) filtered.push(p);
-    }
+    const filtered = await withoutPinnedCopies(persistent, arc.content);
     if (filtered.length !== persistent.length) {
       if (groupId) saveGroupPersistentArcs(groupId, filtered);
       else savePersistentArcs(characterName, filtered);
@@ -474,10 +495,7 @@ export async function demoteArc(index, characterName, groupId = null) {
   await saveArcs(arcs);
 
   const persistent = groupId ? loadGroupPersistentArcs(groupId) : loadPersistentArcs(characterName);
-  const filtered = [];
-  for (const p of persistent) {
-    if (!(await arcIsDuplicate(p.content, content))) filtered.push(p);
-  }
+  const filtered = await withoutPinnedCopies(persistent, content);
   if (filtered.length !== persistent.length) {
     if (groupId) saveGroupPersistentArcs(groupId, filtered);
     else savePersistentArcs(characterName, filtered);
@@ -571,6 +589,7 @@ export async function resolveArcWithSummary(index, characterName = null, groupId
  * @param {string|null} [groupId]
  */
 export async function reopenArc(index, characterName, groupId = null) {
+  const chatChanged = chatSwitchGuard();
   const arcs = loadArcs();
   if (!arcs[index]) return;
   const arcContent = arcs[index].content;
@@ -579,7 +598,11 @@ export async function reopenArc(index, characterName, groupId = null) {
   // thread is already being tracked - just discard this resolved copy.
   const activeArcs = arcs.filter((a, i) => !a.resolved && i !== index);
   for (const active of activeArcs) {
-    if (await arcIsDuplicate(arcContent, active.content)) {
+    const duplicate = await arcIsDuplicate(arcContent, active.content);
+    // The comparison can wait on the embedding server. The list read above
+    // belongs to the chat that was open then.
+    if (chatChanged()) return;
+    if (duplicate) {
       arcs.splice(index, 1);
       await saveArcs(arcs);
       if (groupId) {

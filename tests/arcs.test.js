@@ -113,3 +113,43 @@ test('deleting a pinned arc in a group chat also unpins it from the group', asyn
     [DEBT_ARC],
   );
 });
+
+test('deleting a pinned arc leaves a similar pinned thread alone', async () => {
+  setup();
+  // Close enough in wording to count as duplicates by word overlap.
+  const first = 'Finn still owes the harbour master forty silver for the lost ledger.';
+  const second = 'Finn still owes the harbour master forty silver for the broken crane.';
+  await saveArcs([
+    { content: first, ts: 1, persistent: true },
+    { content: second, ts: 2, persistent: true },
+  ]);
+  savePersistentArcs('Elara', [
+    { content: first, ts: 1, persistent: true },
+    { content: second, ts: 2, persistent: true },
+  ]);
+
+  await deleteArc(0, 'Elara');
+
+  assert.deepEqual(
+    loadPersistentArcs('Elara').map((a) => a.content),
+    [second],
+  );
+});
+
+test('a pinned arc that was reworded since is still found when deleted', async () => {
+  setup();
+  await saveArcs([
+    {
+      content: 'Finn still owes the harbour master forty silver, due at the fair.',
+      ts: 1,
+      persistent: true,
+    },
+  ]);
+  savePersistentArcs('Elara', [
+    { content: 'Finn still owes the harbour master forty silver.', ts: 1, persistent: true },
+  ]);
+
+  await deleteArc(0, 'Elara');
+
+  assert.deepEqual(loadPersistentArcs('Elara'), []);
+});

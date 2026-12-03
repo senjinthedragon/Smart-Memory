@@ -323,6 +323,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   canvas was sized once, in CSS pixels. On a HiDPI screen it was drawn at
   half resolution, and after resizing the window or rotating a phone the
   picture was stretched and nodes no longer reacted where they were drawn.
+- **Deleting or unpinning a pinned story arc could unpin a similar one.**
+  The pinned copy was looked up by similarity, so two pinned threads with
+  much the same wording were both removed. The copy with the same text is
+  now the one that goes; similarity is only used when the arc was reworded
+  after it was pinned.
 
 ### Changed
 
