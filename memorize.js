@@ -39,7 +39,7 @@
 import { saveSettingsDebounced, getMaxContextSize } from '../../../../script.js';
 import { getContext, extension_settings } from '../../../extensions.js';
 import { MODULE_NAME, META_KEY, EXTRACTION_MAX_CHARS, estimateTokens } from './constants.js';
-import { abortCurrentMemoryGeneration } from './generate.js';
+import { abortCurrentMemoryGeneration, memory_sources } from './generate.js';
 import { runCompaction, injectSummary } from './compaction.js';
 import {
   consolidateMemories,
@@ -143,12 +143,19 @@ async function extractInChunks({
   const context = getContext();
   const total = messages.length;
 
-  // Budget = 35% of the configured context size, leaving the remainder for
-  // prompt overhead (instructions, existing memories) and the model response.
-  // A chunk also never exceeds EXTRACTION_MAX_CHARS: the extractors fit
-  // their excerpt to that size and keep the most recent messages, so a
-  // larger chunk would have its first messages cut off unread.
-  const tokenBudget = Math.max(500, Math.floor(getMaxContextSize(0) * 0.35));
+  // When the main API does the memory work, a chunk gets 35% of its context
+  // size, leaving the remainder for prompt overhead (instructions, existing
+  // memories) and the model response. A separate memory model has a context
+  // of its own that the main API's setting says nothing about, so there only
+  // the cap below applies.
+  // A chunk never exceeds EXTRACTION_MAX_CHARS: the extractors fit their
+  // excerpt to that size and keep the most recent messages, so a larger
+  // chunk would have its first messages cut off unread.
+  const settings = extension_settings[MODULE_NAME];
+  const usesMainApi = (settings.source ?? memory_sources.main) === memory_sources.main;
+  const tokenBudget = usesMainApi
+    ? Math.max(500, Math.floor(getMaxContextSize(0) * 0.35))
+    : Infinity;
   let i = 0;
   while (i < total) {
     if (stopped()) return false;

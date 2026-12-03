@@ -277,6 +277,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   switched semantic deduplication off; with equal sizes the scores meant
   nothing. The cache is now emptied when the embedding source, URL or model
   changes.
+- **Memorize Chat sized its chunks by the wrong model.** Chunk size came from
+  the main API's context setting even when a separate memory model does the
+  reading. With a small roleplay context and a separate memory model, a chat
+  was cut into far more chunks, and model calls, than needed. A separate
+  memory model now gets chunks up to the same size limit as every other
+  extraction prompt.
 
 ### Changed
 
