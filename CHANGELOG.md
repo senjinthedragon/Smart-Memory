@@ -387,6 +387,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   depend on the hardware profile until the page was reloaded.
 - An unreachable Ollama no longer raises an error message on every page
   load. The message still appears when you press Refresh.
+- **Relationship History mangled capitalised and non-English descriptors.**
+  When the model wrote a descriptor with a capital ("Trusting"), its first
+  letter was cut off and "rusting" was stored, and a removal such as
+  "!Hostile" looked for "ostile" and removed nothing. Letters outside a-z
+  were deleted as well: "naïve" became "nave", and descriptors in Cyrillic,
+  Greek or CJK disappeared entirely, so the tier stored nothing for roleplay
+  in those languages. Descriptors are now lowercased first and letters of
+  every script are kept. Entries that were stored mangled are not repaired
+  automatically; edit them in the Relationship History panel.
+- **Relationship lines for hyphenated names were ignored.** "Jean-Luc ->
+  Riker: wary" was skipped because the name was cut at its hyphen.
+- The relationship edit form accepts "( high)" and "(low )" with spaces, and
+  no longer saves an empty descriptor.
 
 ### Changed
 

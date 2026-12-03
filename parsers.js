@@ -37,6 +37,7 @@
  * parseTriggerResponse           - parses the comma-separated keyword list from a trigger generation response
  * parseTriggerBatchResponse      - parses the numbered keyword lists from a batched trigger generation response
  * parseRelationshipDeltaResponse - parses per-pair relationship state changes with magnitude from a delta response
+ * parseDescriptorList            - parses a hand-written "word(magnitude), word" list from the relationship form
  * parseEpistemicResponse         - parses the five-tag knowledge map output from an epistemic extraction pass
  * parseEpistemicRetireIndices     - extracts the set of 1-based entry indices the model flagged for retirement
  * parseStateCardResponse         - parses structured current-state field output into a Map of key -> fields
@@ -627,9 +628,12 @@ export function parseTriggerBatchResponse(response, contents) {
 
 // Matches lines like "Senjin -> Asher: warm(high), cautious(low)"
 // The arrow can be -> or the unicode → character.
-const RELATIONSHIP_LINE_RE = /^([^→-]+?)\s*(?:->|→)\s*([^:]+?)\s*:\s*(.+)$/;
-// Matches the inline magnitude suffix: word(low|medium|high)
-const INLINE_MAGNITUDE_RE = /\((\s*low|medium|high\s*)\)/i;
+// "Subject -> Target: descriptors". The subject runs up to the first arrow, so
+// a hyphenated name ("Jean-Luc") is not cut off at its hyphen.
+const RELATIONSHIP_LINE_RE = /^(.+?)\s*(?:->|→)\s*([^:]+?)\s*:\s*(.+)$/;
+// Matches the inline magnitude suffix: word(low|medium|high), spaces allowed
+// inside the brackets.
+const INLINE_MAGNITUDE_RE = /\(\s*(low|medium|high)\s*\)/i;
 const MAGNITUDE_KEYWORDS = new Set(['low', 'medium', 'high']);
 // Numeric order for magnitude comparison - used to resolve duplicate root words.
 const MAGNITUDE_ORDER = { low: 0, medium: 1, high: 2 };
@@ -642,6 +646,40 @@ const TRANSITION_RE =
 // no explicit inline magnitude was present in the token.
 const DOWNGRADE_HEDGE_RE = /^(?:slightly|somewhat|a\s+bit|a\s+little|mildly)\s+/i;
 const UPGRADE_HEDGE_RE = /^(?:very|extremely|deeply|intensely|profoundly)\s+/i;
+
+/**
+ * Reduces a descriptor to lowercase words: letters of any script, spaces and
+ * hyphens. Lowercase comes first. The other way round, with a pattern that
+ * only knew a-z, capitals were deleted ("Trusting" became "rusting") and
+ * every letter outside ASCII with them.
+ * @param {string} text
+ * @returns {string}
+ */
+function cleanDescriptorWord(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\s-]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Parses a hand-written descriptor list, "trusting(high), wary, protective (low)",
+ * into descriptors. A word without a magnitude gets "medium".
+ * @param {string} text
+ * @returns {Array<{word: string, magnitude: string}>}
+ */
+export function parseDescriptorList(text) {
+  const descriptors = [];
+  for (const token of String(text ?? '').split(',')) {
+    const magMatch = INLINE_MAGNITUDE_RE.exec(token);
+    const word = cleanDescriptorWord(token.replace(/\([^)]*\)/g, ''));
+    if (!word || MAGNITUDE_KEYWORDS.has(word)) continue;
+    if (descriptors.some((d) => d.word === word)) continue;
+    descriptors.push({ word, magnitude: magMatch ? magMatch[1].toLowerCase() : 'medium' });
+  }
+  return descriptors;
+}
 
 /**
  * Parses the model's relationship delta response into an array of update objects.
@@ -682,26 +720,19 @@ export function parseRelationshipDeltaResponse(response) {
 
       // Removal marker: !descriptor
       if (raw.startsWith('!')) {
-        const word = raw
-          .slice(1)
-          .replace(INLINE_MAGNITUDE_RE, '')
-          .replace(TRANSITION_RE, '')
-          .replace(/[^a-z\s-]/g, '')
-          .trim()
-          .toLowerCase();
+        const word = cleanDescriptorWord(
+          raw.slice(1).replace(INLINE_MAGNITUDE_RE, '').replace(TRANSITION_RE, ''),
+        );
         if (word) removals.push(word);
         continue;
       }
 
       // Parse inline magnitude: word(medium) or word (medium)
       const magMatch = INLINE_MAGNITUDE_RE.exec(raw);
-      let magnitude = magMatch ? magMatch[1].trim().toLowerCase() : 'medium';
-      let word = raw
-        .replace(INLINE_MAGNITUDE_RE, '')
-        .replace(TRANSITION_RE, '')
-        .replace(/[^a-z\s-]/g, '')
-        .trim()
-        .toLowerCase();
+      let magnitude = magMatch ? magMatch[1].toLowerCase() : 'medium';
+      let word = cleanDescriptorWord(
+        raw.replace(INLINE_MAGNITUDE_RE, '').replace(TRANSITION_RE, ''),
+      );
 
       // Strip hedge words and adjust magnitude when no explicit magnitude was given.
       // "slightly nervous" → nervous(low); "very nervous" → nervous(high).

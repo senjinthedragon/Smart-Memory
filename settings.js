@@ -53,6 +53,7 @@ import {
   looksLikeEmbeddingModel,
   abortCurrentMemoryGeneration,
 } from './generate.js';
+import { parseDescriptorList } from './parsers.js';
 import { runCompaction, injectSummary, loadAndInjectSummary } from './compaction.js';
 import {
   extractAndStoreMemories,
@@ -1572,24 +1573,7 @@ export function bindSettingsUI(ctrl) {
 
     if (!subject || !target || !descriptorsRaw) return;
 
-    // Parse "word(magnitude), word(magnitude)" format. Words without an explicit
-    // magnitude get the default "medium".
-    const VALID_MAGNITUDES = new Set(['low', 'medium', 'high']);
-    const descriptors = descriptorsRaw
-      .split(',')
-      .map((t) => t.trim())
-      .filter((t) => t.length > 0)
-      .map((t) => {
-        const m = /\((\s*low|medium|high\s*)\)/i.exec(t);
-        const magnitude = m ? m[1].trim().toLowerCase() : 'medium';
-        const word = t
-          .replace(/\([^)]*\)/g, '')
-          .replace(/[^a-z\s-]/gi, '')
-          .trim()
-          .toLowerCase();
-        return VALID_MAGNITUDES.has(word) ? null : { word, magnitude };
-      })
-      .filter(Boolean);
+    const descriptors = parseDescriptorList(descriptorsRaw);
 
     if (descriptors.length === 0) return;
     const key = `${subject}→${target}`;

@@ -13,6 +13,8 @@ import {
   fillTemplate,
   parseTriggerBatchResponse,
   parseProfileOutput,
+  parseRelationshipDeltaResponse,
+  parseDescriptorList,
 } from '../parsers.js';
 
 // =========================================================================
@@ -731,4 +733,70 @@ test('fillTemplate: fills only the first placeholder and tolerates missing input
   assert.equal(fillTemplate('no placeholder', 'a', 'x'), 'no placeholder');
   assert.equal(fillTemplate('[{{a}}]', 'a', null), '[]');
   assert.equal(fillTemplate(null, 'a', 'x'), '');
+});
+
+// =========================================================================
+// parseRelationshipDeltaResponse / parseDescriptorList
+// =========================================================================
+
+test('parseRelationshipDeltaResponse: capitalised descriptors keep their first letter', () => {
+  const [pair] = parseRelationshipDeltaResponse('Elara→Finn: Trusting(high), Wary, !Hostile');
+
+  assert.equal(pair.subject, 'Elara');
+  assert.equal(pair.target, 'Finn');
+  assert.deepEqual(pair.updates, [
+    { word: 'trusting', magnitude: 'high' },
+    { word: 'wary', magnitude: 'medium' },
+  ]);
+  // A removal has to name the stored word, or it removes nothing.
+  assert.deepEqual(pair.removals, ['hostile']);
+});
+
+test('parseRelationshipDeltaResponse: descriptors in other scripts and with accents survive', () => {
+  const [pair] = parseRelationshipDeltaResponse('Mira -> Elara: доверие(high), naïve, 信頼(low)');
+
+  assert.deepEqual(pair.updates, [
+    { word: 'доверие', magnitude: 'high' },
+    { word: 'naïve', magnitude: 'medium' },
+    { word: '信頼', magnitude: 'low' },
+  ]);
+});
+
+test('parseRelationshipDeltaResponse: a hyphenated name is not cut at its hyphen', () => {
+  const [arrow] = parseRelationshipDeltaResponse('Jean-Luc -> Anne-Marie: protective');
+  assert.equal(arrow.subject, 'Jean-Luc');
+  assert.equal(arrow.target, 'Anne-Marie');
+
+  const [unicodeArrow] = parseRelationshipDeltaResponse('Jean-Luc→Finn: wary(low)');
+  assert.equal(unicodeArrow.subject, 'Jean-Luc');
+  assert.deepEqual(unicodeArrow.updates, [{ word: 'wary', magnitude: 'low' }]);
+});
+
+test('parseRelationshipDeltaResponse: magnitudes with spaces, hedges and NONE', () => {
+  const [pair] = parseRelationshipDeltaResponse(
+    'Elara→Finn: wary( high ), slightly nervous, Very Protective, fond ( medium )',
+  );
+  assert.deepEqual(pair.updates, [
+    { word: 'wary', magnitude: 'high' },
+    { word: 'nervous', magnitude: 'low' },
+    { word: 'protective', magnitude: 'high' },
+    { word: 'fond', magnitude: 'medium' },
+  ]);
+  assert.deepEqual(parseRelationshipDeltaResponse('NONE'), []);
+  assert.deepEqual(parseRelationshipDeltaResponse('no arrows on this line'), []);
+});
+
+test('parseDescriptorList: reads the relationship form', () => {
+  assert.deepEqual(parseDescriptorList('Trusting(high), wary, protective ( low ), wary(high)'), [
+    { word: 'trusting', magnitude: 'high' },
+    { word: 'wary', magnitude: 'medium' },
+    { word: 'protective', magnitude: 'low' },
+  ]);
+  assert.deepEqual(parseDescriptorList('naïve, доверие(high)'), [
+    { word: 'naïve', magnitude: 'medium' },
+    { word: 'доверие', magnitude: 'high' },
+  ]);
+  // Nothing that is only punctuation, digits or a bare magnitude becomes a descriptor.
+  assert.deepEqual(parseDescriptorList('123, (high), high, !!!, '), []);
+  assert.deepEqual(parseDescriptorList(''), []);
 });
