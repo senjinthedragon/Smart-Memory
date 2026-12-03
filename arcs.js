@@ -74,6 +74,7 @@ import { getEmbeddingBatch, cosineSimilarity } from './embeddings.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
 import { reportTierTrimStats } from './trim-stats.js';
+import { chatSwitchGuard } from './pipeline-state.js';
 
 // ---- Deduplication ------------------------------------------------------
 
@@ -199,27 +200,37 @@ export async function saveArcs(arcs) {
 
 /**
  * Removes a single arc by its index in the arc array.
- * If the arc is persistent and characterName is provided, also removes it
- * from character-level storage so it no longer appears in future chats.
+ * A pinned arc is also removed from where it is pinned, the group in a group
+ * chat and the character otherwise, so it does not come back when a chat is
+ * opened.
  * @param {number} index
- * @param {string|null} [characterName]
+ * @param {string|null} [characterName] - The chat's character. Null in a group chat.
+ * @param {string|null} [groupId] - The group's id in a group chat.
  */
-export async function deleteArc(index, characterName = null) {
+export async function deleteArc(index, characterName = null, groupId = null) {
+  const chatChanged = chatSwitchGuard();
   const arcs = loadArcs();
   const arc = arcs[index];
   if (!arc) return;
 
-  if (arc.persistent && characterName) {
-    const persistent = loadPersistentArcs(characterName);
+  if (arc.persistent && (groupId || characterName)) {
+    const persistent = groupId
+      ? loadGroupPersistentArcs(groupId)
+      : loadPersistentArcs(characterName);
     const filtered = [];
     for (const p of persistent) {
+      // Comparing can ask the embedding server.
       if (!(await arcIsDuplicate(p.content, arc.content))) filtered.push(p);
     }
     if (filtered.length !== persistent.length) {
-      savePersistentArcs(characterName, filtered);
+      if (groupId) saveGroupPersistentArcs(groupId, filtered);
+      else savePersistentArcs(characterName, filtered);
     }
   }
 
+  // The list was read before the comparison above. If another chat was
+  // opened meanwhile, saving it would overwrite that chat's arcs.
+  if (chatChanged()) return;
   arcs.splice(index, 1);
   await saveArcs(arcs);
 }
@@ -517,9 +528,13 @@ export async function resolveArc(index, characterName = null, groupId = null) {
  * @returns {Promise<boolean>}
  */
 export async function resolveArcWithSummary(index, characterName = null, groupId = null) {
+  const chatChanged = chatSwitchGuard();
   const arcs = loadArcs();
   const arc = arcs[index];
-  if (!arc) return false;
+  // An arc that is resolved already has its summary. Without this a second
+  // click on the button, which stays on screen until the model has answered,
+  // would write the summary twice, and canon is built from the summaries.
+  if (!arc || arc.resolved) return false;
 
   const content = arc.content;
   await resolveArc(index, characterName, groupId);
@@ -527,6 +542,9 @@ export async function resolveArcWithSummary(index, characterName = null, groupId
   try {
     const result = await generateArcSummary(content);
     if (!result) return false;
+    // The summaries are loaded after the model call. In another chat that
+    // would file this arc's summary there.
+    if (chatChanged()) return false;
     const summaries = loadArcSummaries();
     summaries.push({
       summary: result.summary,

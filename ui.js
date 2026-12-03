@@ -1107,22 +1107,9 @@ export function updateArcsUI() {
 
   $resolvedList.find('.sm_remove_resolved_arc').on('click', async function () {
     const idx = parseInt($(this).data('index'), 10);
-    const arc = loadArcs()[idx];
-    if (!arc) return;
-    await deleteArc(idx, charName);
-    if (groupId) {
-      const gP = loadGroupPersistentArcs(groupId);
-      saveGroupPersistentArcs(
-        groupId,
-        gP.filter((p) => p.content !== arc.content),
-      );
-    } else if (charName) {
-      const cP = loadPersistentArcs(charName);
-      savePersistentArcs(
-        charName,
-        cP.filter((p) => p.content !== arc.content),
-      );
-    }
+    // deleteArc also takes a pinned arc out of the character's or the
+    // group's pinned arcs.
+    await deleteArc(idx, charName, groupId);
     injectArcs();
     updateArcsUI();
   });
@@ -1195,6 +1182,9 @@ export function updateArcsUI() {
 
   $list.find('.sm_resolve_arc').on('click', async function () {
     const idx = parseInt($(this).data('index'), 10);
+    // Writing the summary takes a while. Until the list is redrawn, every
+    // row button still refers to positions in the list as it is now.
+    $list.find('button').prop('disabled', true);
     const summaryGenerated = await resolveArcWithSummary(idx, charName, groupId);
     if (summaryGenerated) {
       $(document).trigger('smart_memory:arc_resolved_with_summary', [charName, groupId]);
@@ -1205,7 +1195,7 @@ export function updateArcsUI() {
 
   $list.find('.sm_delete_arc').on('click', async function () {
     const idx = parseInt($(this).data('index'), 10);
-    await deleteArc(idx, charName);
+    await deleteArc(idx, charName, groupId);
     injectArcs();
     updateArcsUI();
   });

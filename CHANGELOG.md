@@ -291,6 +291,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   link that led nowhere. It now becomes current again. The deleted memory is
   also removed from other memories' conflict lists and from the entity it was
   counted under.
+- **Resolving a story arc twice wrote two summaries.** The Resolve button
+  stayed clickable while the summary was being written, and a second click
+  produced a second summary of the same arc. Canon is built from those
+  summaries. The row buttons are now disabled until the list is redrawn, and
+  an arc that is already resolved is not summarized again.
+- **An arc summary could land in another chat.** If you switched chats while
+  the summary of a resolved arc was being written, it was stored in the chat
+  you had switched to.
+- **A deleted pinned arc came back in group chats.** Deleting a pinned arc in
+  a group chat removed it from the chat but not from the group's pinned arcs,
+  so it returned the next time the chat was opened.
 
 ### Changed
 
