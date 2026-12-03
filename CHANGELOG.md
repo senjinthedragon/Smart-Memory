@@ -34,6 +34,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the full extraction regression suite and a memory pass takes a fraction
   of the time. Models that do not think, and the other sources, are
   unaffected.
+- **"Ask the server not to think" for the OpenAI Compatible source
+  (experimental, off by default).** The Thinking setting above only
+  reaches Ollama's own API. Servers that speak the OpenAI format have no
+  common switch, so with this checkbox on a memory request carries all the
+  fields in use: `reasoning_effort: "none"` (Ollama's `/v1` endpoint,
+  vLLM, llama.cpp, KoboldCpp), `reasoning: { effort: "none" }`
+  (OpenRouter, Ollama) and `chat_template_kwargs: { enable_thinking:
+  false }` (llama.cpp, vLLM). A server that answers 400 or 422 is asked
+  again with `reasoning_effort` alone and then with none of them. What got
+  an answer is remembered for that server and model until the page is
+  reloaded, and the user is told once when no field was accepted. When
+  every form is rejected nothing is remembered: then the request was
+  wrong for another reason. Remote servers get the fields through
+  SillyTavern's proxy (`custom_include_body`). Measured on Ollama's `/v1`
+  endpoint with gemma4:e4b: about 8 seconds and 2000 characters of
+  thinking per extraction call without the fields, under 1 second and no
+  thinking with them; `chat_template_kwargs` alone is ignored there. Not
+  measured on the other servers, which is why it is opt-in. Suggested by
+  Lunar on Discord.
 - **The status line shows what a memory pass cost.** After an extraction
   pass that stored something, the status now reads for example "3 items
   stored for Elara (6 model calls, 48s)".

@@ -290,7 +290,7 @@ If you are on limited VRAM (8GB or less), keep the Message Limit extension enabl
 
 These models have been tested against Smart Memory's extraction prompts and are listed in order of recommendation - each step down trades quality or precision for a smaller footprint or faster extraction. Reference hardware for testing is an RTX 2080 (8 GB VRAM). Models requiring more VRAM than that are noted as community reports.
 
-[**`gemma4`**](https://ollama.com/library/gemma4) - primary recommendation. Passes all extraction tests cleanly. Produces sharp, precise character facts, well-formed arc descriptions, and accurate session details. Does not over-extract - what it finds is genuinely there. Reference hardware uses `e4b-it-q4_K_M` - this is the minimum tested variant and the floor of what is recommended. Larger variants will perform at least as well. Smaller variants have not been tested and are not recommended. Gemma 4 is a reasoning model. On the Ollama source Smart Memory asks it to answer without thinking, which is what makes it fast enough for memory work and costs nothing in quality on our tests. On other sources it thinks before every answer and takes much longer per message than Qwen. See [Reasoning models](#reasoning-models) below.
+[**`gemma4`**](https://ollama.com/library/gemma4) - primary recommendation. Passes all extraction tests cleanly. Produces sharp, precise character facts, well-formed arc descriptions, and accurate session details. Does not over-extract - what it finds is genuinely there. Reference hardware uses `e4b-it-q4_K_M` - this is the minimum tested variant and the floor of what is recommended. Larger variants will perform at least as well. Smaller variants have not been tested and are not recommended. Gemma 4 is a reasoning model. On the Ollama source Smart Memory asks it to answer without thinking, which is what makes it fast enough for memory work and costs nothing in quality on our tests. On other sources it thinks before every answer and takes much longer per message than Qwen, unless the server can be asked not to (see [Thinking and speed](#thinking-and-speed)). See [Reasoning models](#reasoning-models) below.
 
 [**`Huihui-Qwen3-VL-8B-Instruct-abliterated`**](https://huggingface.co/huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated) (6.1 GB) - good balance of quality and speed. Produces accurate character facts and reliably identifies open narrative threads without the reasoning overhead of Gemma 4. Can over-extract on arcs and session memory - tends to file more items than strictly necessary.
 
@@ -328,7 +328,17 @@ The **Thinking** setting under Memory LLM has three options:
 
 The one reason to turn it on: a reasoning model that produces poor or empty memories without its thinking. Gemma 4 is not one of them, it passes the full extraction test suite with thinking off. To find out about your own model, run **Test Extraction Model** with Thinking off first. Only if tiers fail, try "For extraction only" and run the test again.
 
-The setting does nothing for models that do not think, and it only applies to the Ollama source. On the other sources Smart Memory cannot switch thinking off: there it is controlled by the backend itself or by SillyTavern's own reasoning settings, and a reasoning model will think on every memory call unless you turn it off there.
+The setting does nothing for models that do not think, and it only applies to the Ollama source.
+
+**OpenAI Compatible source (experimental).** Servers that speak the OpenAI format have no common switch for thinking, so here it is a checkbox you turn on yourself: **Ask the server not to think**, below the Model field. With it on, every memory request also carries the request fields that llama.cpp, vLLM, KoboldCpp, Ollama's `/v1` address and OpenRouter use for this. Whether it works depends on your server and your model:
+
+- If the server understands one of the fields, the model answers directly. Measured on Ollama's `/v1` address with a small Gemma 4: about 8 seconds per call with thinking, under 1 second without.
+- If the server rejects the request because of the fields, Smart Memory sends it again with fewer of them and then without, and tells you once when none were accepted. Memory work goes on either way.
+- If the server ignores the fields, nothing changes and the model keeps thinking.
+
+To see which of these you have, tick the box and run **Test Extraction Model**. On a local server the test shows the model's thinking live while it runs: no thinking preview means it worked. If memory calls start failing after you ticked the box, untick it.
+
+On the **Main API** and **ST Connection Profile** sources Smart Memory cannot switch thinking off. There it is controlled by the backend itself or by SillyTavern's own reasoning settings, and a reasoning model will think on every memory call unless you turn it off there.
 
 ### Testing your model
 
@@ -542,6 +552,8 @@ Options: **Main API**, **Ollama**, **OpenAI Compatible**, **WebLLM Extension**, 
 > **Privacy:** Chat history is included in extraction prompts and sent to the configured API. Users with sensitive or adult content should use a local model (Ollama) to keep all data on their own machine.
 
 **Thinking** (Ollama source): whether a reasoning model may think during memory work - **Off** (default), **For extraction only**, or **Always**. Thinking is the main reason memory work gets slow, so leave it off unless the model test shows your model needs it. See [Thinking and speed](#thinking-and-speed).
+
+**Ask the server not to think (experimental)** (OpenAI Compatible source): off by default. Turn it on if you run a reasoning model on llama.cpp, KoboldCpp, vLLM, OpenRouter or a similar server and memory work is slow. It depends on the server whether it has any effect. See [Thinking and speed](#thinking-and-speed).
 
 **Advanced:** A **Generation budget** slider is available in advanced mode. It sets the maximum tokens the Memory LLM may generate per extraction call. The default of 8192 is generous enough for any thinking model under normal conditions. Raise it only if extractions are consistently aborting before producing output on a very verbose thinking model. An **Unlimited (-1)** checkbox is also available - use it with caution on local hardware, as a runaway generation will lock up Ollama until it is manually stopped.
 
@@ -857,6 +869,7 @@ Not required reading for using the extension. The [architecture diagram](https:/
 - **[Avinash99b](https://github.com/Avinash99b)** - tracked down that SillyTavern's prompt-only dry runs were being mistaken for real generations, which made memory passes skip turns; that a failed memory call still moved the extraction position past messages it had not read, and that deleting messages left it pointing past the end of the chat; and that group ids were compared in a way that could miss the group
 - **[Maison1234](https://github.com/Maison1234)** - asked for memories that stay with one story when the same narrator card is used for many, which became the "Separate memories in every chat" switch
 - **[Doublesubwalfas](https://github.com/Doublesubwalfas)** and **[badiyee85](https://github.com/badiyee85)** - both built a per-chat memory scope of their own (in the lite-Smart-Memory fork and in a pull request) before this one existed
+- **Lunar** (on Discord) - pointed out that a wrong scene summary could only be corrected in the chat file, which became the edit and delete buttons in Scene History, and that thinking could only be switched off on a direct Ollama connection, which became the experimental switch for the OpenAI Compatible source
 
 ---
 

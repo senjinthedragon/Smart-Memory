@@ -305,6 +305,7 @@ export function bindModelSource(s) {
     });
 
   bindText('sm_openai_compat_model', 'openai_compat_model', { trim: true });
+  bindCheckbox('sm_openai_compat_no_thinking', 'openai_compat_no_thinking');
 
   // Generation budget slider + unlimited checkbox
   const genBudget = s.generation_budget ?? 8192;

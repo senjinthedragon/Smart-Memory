@@ -1678,6 +1678,17 @@
                 placeholder="model-name (optional)"
               />
             </label>
+            <label class="checkbox_label" style="margin-top: 6px">
+              <input id="sm_openai_compat_no_thinking" type="checkbox" />
+              <span>
+                Ask the server not to think (experimental)
+                <span
+                  class="sm-info"
+                  data-tooltip="For reasoning models. Thinking is the main reason memory work gets slow. With this on, every memory request also asks the server to answer without thinking, using the request fields that llama.cpp, vLLM, KoboldCpp, Ollama's /v1 endpoint and OpenRouter know. Whether it works depends on your server and model. A server that rejects the request is asked again with fewer of these fields and then without them, and Smart Memory tells you when none were accepted. Check with Test Extraction Model: on a local server the preview shows whether the model still thinks."
+                  >ⓘ</span
+                >
+              </span>
+            </label>
           </div>
 
           <!-- ST Connection Profile settings (shown when source = connection_profile) -->

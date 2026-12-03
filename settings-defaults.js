@@ -53,6 +53,10 @@ export const defaultSettings = {
   openai_compat_url: '',
   openai_compat_key: '',
   openai_compat_model: '',
+  // Experimental, opt-in: memory requests to the OpenAI Compatible source also
+  // carry the fields that such servers use to switch thinking off. See
+  // NO_THINKING_FIELDS in generate.js.
+  openai_compat_no_thinking: false,
 
   // ST connection profile source: ID of the saved profile to use for extraction
   connection_profile_id: null,

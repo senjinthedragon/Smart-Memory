@@ -530,6 +530,56 @@ function isLocalUrl(url) {
 }
 
 /**
+ * What an OpenAI-style server is sent so that the model answers without
+ * thinking, tried in this order. There is no single switch for these servers:
+ *
+ * - reasoning_effort "none": Ollama's /v1 endpoint, vLLM, llama.cpp, and what
+ *   SillyTavern itself forwards to KoboldCpp
+ * - reasoning.effort "none": OpenRouter, Ollama's /v1 endpoint
+ * - chat_template_kwargs.enable_thinking false: llama.cpp and vLLM, for
+ *   models whose chat template knows that variable
+ *
+ * A server that validates its input rejects fields it does not know. Such a
+ * request is repeated with the next set, down to none at all. The set that
+ * got an answer is remembered for that server and model until the page is
+ * reloaded. Nothing is remembered when every set is rejected: then the
+ * request was wrong for another reason (an unknown model name, say).
+ */
+const NO_THINKING_FIELDS = [
+  {
+    reasoning_effort: 'none',
+    reasoning: { effort: 'none' },
+    chat_template_kwargs: { enable_thinking: false },
+  },
+  { reasoning_effort: 'none' },
+  {},
+];
+
+/** Which entry of NO_THINKING_FIELDS a server accepts, keyed by "url|model". */
+const noThinkingLevel = new Map();
+
+/**
+ * Remembers which entry of NO_THINKING_FIELDS a server answered, after it
+ * rejected an earlier one, and tells the user once when it took none.
+ * @param {string} key - "url|model".
+ * @param {number} level - The entry the server answered.
+ */
+function rememberNoThinkingLevel(key, level) {
+  if ((noThinkingLevel.get(key) ?? 0) === level) return;
+  noThinkingLevel.set(key, level);
+  smLog(
+    `[SmartMemory] The server rejected a request that asked it not to think. It is now sent: ${Object.keys(NO_THINKING_FIELDS[level]).join(', ') || 'none of those fields'}.`,
+  );
+  if (level === NO_THINKING_FIELDS.length - 1) {
+    toastr.info(
+      'This server does not accept the request fields that switch thinking off. Smart Memory has stopped sending them. Switch thinking off in the server itself if it can.',
+      'Smart Memory',
+      { timeOut: 10000, positionClass: 'toast-bottom-right' },
+    );
+  }
+}
+
+/**
  * Sends a prompt to an OpenAI-compatible API and returns the response text.
  *
  * Local URLs (localhost, private network ranges) are fetched directly from
@@ -542,6 +592,9 @@ function isLocalUrl(url) {
  * after every event with the accumulated { content, thinking } so far.
  * Remote/proxied requests never stream, regardless of onChunk - this is only
  * used by the model test panel for a live preview on local servers.
+ *
+ * With the openai_compat_no_thinking setting on, the request also asks the
+ * server not to think (see NO_THINKING_FIELDS).
  *
  * @param {string} prompt
  * @param {Array} [priorMessages] - Optional prior messages for summarization context.
@@ -565,12 +618,20 @@ async function generateOpenAICompat(
 
   const MAX_RETRIES = 3;
   const RETRY_DELAY_MS = 3000;
+  // The fields that ask for no thinking: where this server stands in
+  // NO_THINKING_FIELDS. The last entry is empty and is also what a request
+  // carries when the option is off.
+  const noThinking = Boolean(settings?.openai_compat_no_thinking);
+  const serverKey = `${baseUrl}|${model}`;
+  const lastLevel = NO_THINKING_FIELDS.length - 1;
+  let level = noThinking ? (noThinkingLevel.get(serverKey) ?? 0) : lastLevel;
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     const thisController = new AbortController();
     memoryAbortController = thisController;
     const local = isLocalUrl(baseUrl);
     const streaming = local && typeof onChunk === 'function';
+    const noThinkingFields = NO_THINKING_FIELDS[level];
     try {
       let response;
       if (local) {
@@ -585,6 +646,7 @@ async function generateOpenAICompat(
             messages,
             max_tokens: responseLength > 0 ? responseLength : undefined,
             stream: streaming,
+            ...noThinkingFields,
           }),
           signal: thisController.signal,
         });
@@ -604,6 +666,11 @@ async function generateOpenAICompat(
         if (apiKey) {
           proxyBody.custom_include_headers = `Authorization: Bearer ${apiKey}`;
         }
+        // The proxy builds the request itself and only adds what it is
+        // handed as extra body fields (YAML, of which JSON is a subset).
+        if (Object.keys(noThinkingFields).length > 0) {
+          proxyBody.custom_include_body = JSON.stringify(noThinkingFields);
+        }
         response = await fetch('/api/backends/chat-completions/generate', {
           method: 'POST',
           headers: getRequestHeaders(),
@@ -615,10 +682,22 @@ async function generateOpenAICompat(
       if (response.ok) {
         if (!streaming) {
           const data = await response.json();
-          if (data?.error) throw new Error(data.error.message || 'OpenAI Compatible API error');
+          if (data?.error) {
+            // The proxy answers 200 and passes on only the status text of
+            // the server's answer.
+            const rejected = /bad request|unprocessable/i.test(data.error.message ?? '');
+            if (level < lastLevel && rejected) {
+              level++;
+              attempt--;
+              continue;
+            }
+            throw new Error(data.error.message || 'OpenAI Compatible API error');
+          }
+          if (noThinking) rememberNoThinkingLevel(serverKey, level);
           return data.choices?.[0]?.message?.content ?? '';
         }
 
+        if (noThinking) rememberNoThinkingLevel(serverKey, level);
         let content = '';
         let thinking = '';
         let buffer = '';
@@ -641,6 +720,14 @@ async function generateOpenAICompat(
           }
         }
         return content;
+      }
+
+      // A request the server found invalid may have been rejected for the
+      // fields that ask it not to think: once more with fewer of them.
+      if (level < lastLevel && (response.status === 400 || response.status === 422)) {
+        level++;
+        attempt--;
+        continue;
       }
 
       // Retry on 5xx (transient server errors) and 429 (rate limiting from
