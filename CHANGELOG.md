@@ -80,7 +80,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with its Cancel button were only replaced by the next check, so the new
   chat showed the previous chat's findings. The stored correction itself
   was never carried over, it belongs to its chat. The box is now emptied
-  on every chat change, like the badge in the header. Reported by Senjin.
+  on every chat change, like the badge in the header. Fresh Start and
+  Forget This Chat empty it too, and they now also drop a correction that
+  was still queued: it was written against memories that have just been
+  deleted and would otherwise have gone into the next reply. Reported by
+  Senjin.
 - **The panel could be drawn over what follows it on the Extensions
   page.** SillyTavern stops a drawer's slide animation when its header is
   clicked again before the slide has finished, and a stopped slide leaves

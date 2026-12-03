@@ -74,6 +74,8 @@ import {
   updateTokenDisplay,
   showContinuityResult,
   showQueuedRepair,
+  setContinuityBadge,
+  clearContinuityResult,
 } from './ui.js';
 import { showError, panelJob, isCatchUpRunning } from './settings-shared.js';
 import { bindCheckbox } from './settings-bindings.js';
@@ -159,6 +161,8 @@ export function bindClearChat() {
     delete context.chatMetadata[META_KEY].summary;
     delete context.chatMetadata[META_KEY].summaryEnd;
     delete context.chatMetadata[META_KEY].summaryUpdated;
+    // A queued correction was written against what has just been forgotten.
+    clearRepair();
 
     // Clear the other chat-scoped tiers. Started together, so that all of
     // them have changed this chat's metadata before any save is awaited.
@@ -194,6 +198,8 @@ export function bindClearChat() {
     updateProfilesUI(null);
     updateEntityPanel(characterName);
     updateTokenDisplay();
+    setContinuityBadge(null);
+    clearContinuityResult();
     setStatusMessage('Chat context cleared.');
   });
 }
@@ -230,6 +236,8 @@ export function bindReadOnly() {
     delete context.chatMetadata[META_KEY].summary;
     delete context.chatMetadata[META_KEY].summaryEnd;
     delete context.chatMetadata[META_KEY].summaryUpdated;
+    // A queued correction was written against what has just been forgotten.
+    clearRepair();
     delete context.chatMetadata[META_KEY].lastExtractCutoff;
 
     // Started together, so that all of them have changed this chat's
@@ -275,6 +283,8 @@ export function bindReadOnly() {
     updateProfilesUI(null);
     updateEntityPanel(characterName);
     updateTokenDisplay();
+    setContinuityBadge(null);
+    clearContinuityResult();
     setStatusMessage('Fresh start complete.');
     toastr.success(`All memories cleared for ${nameLabel}.`, 'Smart Memory', {
       timeOut: 4000,

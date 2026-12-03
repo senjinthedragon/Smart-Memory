@@ -702,6 +702,20 @@ test('Fresh Start empties every slot of the prompt, the single block included', 
   assert.ok(!(host.prompts[PROMPT_KEY_RELATIONSHIPS]?.value ?? '').includes('trusting'));
 });
 
+test('Fresh Start and Forget This Chat drop a correction that was queued by the continuity check', async () => {
+  const { injectRepair } = await import('../continuity.js');
+  for (const button of ['#sm_fresh_start_button', '#sm_clear_chat_context']) {
+    await openChat(OPENING);
+    injectRepair('Elara has a burn scar, not a tattoo.');
+    assert.ok(host.prompts.smart_memory_repair.value.includes('burn scar'));
+
+    await trigger(button);
+
+    assert.equal(host.prompts.smart_memory_repair?.value ?? '', '', button);
+    assert.ok(!JSON.stringify(host.chatMetadata[META_KEY]).includes('burn scar'), button);
+  }
+});
+
 test('read-only: it cannot be switched off while a memory pass is running', async () => {
   await openChat(OPENING, { compaction_enabled: false });
   await startReadOnly();
