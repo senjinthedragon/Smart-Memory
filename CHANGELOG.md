@@ -442,6 +442,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2.4 where 4.5 is the usual minimum). All neutral colours in the panel
   are now derived from the theme's own text and panel colours. On dark
   themes it looks the same as before.
+- **Entities showed "last seen msg #1733150000000".** The entity panel mixed
+  message numbers with clock times, so nearly every entity showed a
+  thirteen-digit message number and the order of the list was arbitrary.
+  An entity that came up in the open chat now shows the message number,
+  one known only from other chats shows the date of its newest memory, and
+  the list is ordered by that date. Stored values left by the old
+  behaviour are corrected as passes run. The entity timeline is ordered by
+  one clock as well.
 
 ### Changed
 

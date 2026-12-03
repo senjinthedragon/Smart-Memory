@@ -47,6 +47,7 @@
  * updateArcsUI            - re-renders the story arcs list
  * updateProfilesUI        - renders the profiles display panel
  * updateEntityPanel       - renders the entity registry panel
+ * describeLastSeen        - "msg #12" or a date for an entity row
  * showEntityTimeline      - shows an inline timeline for a single entity
  * renderMemoriesList      - renders the long-term memories list with edit/delete controls
  * updateEpistemicUI       - re-renders the Perspectives & Secrets entry list with add/edit/delete controls
@@ -244,6 +245,18 @@ function replaceAddForm($list) {
 function findByAttr($elements, attribute, value) {
   const wanted = String(value);
   return $elements.filter((_, el) => $(el).attr(attribute) === wanted);
+}
+
+/**
+ * When an entity was last seen, in words: the message number if it came up in
+ * the open chat, otherwise the date of the newest memory that mentions it.
+ * @param {{last_seen?: number|null, last_seen_ts?: number}} entity - A row from listEntities.
+ * @returns {string} Empty when nothing is known.
+ */
+export function describeLastSeen(entity) {
+  if (Number.isInteger(entity.last_seen)) return `msg #${entity.last_seen}`;
+  if (entity.last_seen_ts > 0) return new Date(entity.last_seen_ts).toLocaleDateString();
+  return '';
 }
 
 /**
@@ -1396,7 +1409,7 @@ export function updateEntityPanel(characterName, options) {
   for (const entity of entities) {
     const icon = TYPE_ICONS[entity.type] ?? 'fa-tag';
     const memCount = Array.isArray(entity.memory_ids) ? entity.memory_ids.length : 0;
-    const lastSeen = entity.last_seen != null ? `msg #${entity.last_seen}` : 'unknown';
+    const lastSeen = describeLastSeen(entity);
     const safeName = $('<div>').text(entity.name).html();
 
     const $row = $(`
@@ -1405,7 +1418,7 @@ export function updateEntityPanel(characterName, options) {
           <i class="fa-solid ${icon}"></i> ${escapeHtml(entity.type)}
         </span>
         <span class="sm_entity_name">${safeName}</span>
-        <span class="sm_entity_meta">${memCount} ${memCount === 1 ? 'memory' : 'memories'} &middot; last seen ${lastSeen}</span>
+        <span class="sm_entity_meta">${memCount} ${memCount === 1 ? 'memory' : 'memories'}${lastSeen ? ` &middot; last seen ${escapeHtml(lastSeen)}` : ''}</span>
         <button class="sm_entity_merge_btn menu_button" title="Merge into another entity">
           <i class="fa-solid fa-code-merge"></i>
         </button>
@@ -1684,7 +1697,7 @@ export function updateEntityPanel(characterName, options) {
 
 /**
  * Shows a CSS-only vertical timeline of memories involving a specific entity.
- * Memories are ordered by valid_from (falling back to ts), with retired entries
+ * Memories are ordered by the time they were written, with retired entries
  * shown in muted style. Renders inline below the entity row.
  *
  * @param {Object} entity - The entity object from the registry.
@@ -1705,7 +1718,7 @@ export function showEntityTimeline(entity, characterName) {
   const memIds = new Set(Array.isArray(entity.memory_ids) ? entity.memory_ids : []);
   const linked = allMemories
     .filter((m) => m.id && memIds.has(m.id))
-    .sort((a, b) => (a.valid_from ?? a.ts ?? 0) - (b.valid_from ?? b.ts ?? 0));
+    .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
 
   const $timeline = $('<div class="sm_entity_timeline">').attr('data-entity-id', entity.id);
   $timeline.append(
@@ -1720,12 +1733,7 @@ export function showEntityTimeline(entity, characterName) {
     const $list = $('<div class="sm_timeline_list">');
     for (const mem of linked) {
       const isRetired = Boolean(mem.superseded_by);
-      const when =
-        mem.valid_from != null
-          ? `msg #${mem.valid_from}`
-          : mem.ts != null
-            ? new Date(mem.ts).toLocaleString()
-            : 'unknown';
+      const when = mem.ts != null ? new Date(mem.ts).toLocaleString() : 'unknown';
       const $entry = $(`
         <div class="sm_timeline_entry${isRetired ? ' sm_timeline_entry_retired' : ''}">
           <div class="sm_timeline_dot"></div>

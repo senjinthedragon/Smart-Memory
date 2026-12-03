@@ -42,6 +42,7 @@ import {
   saveSessionEntityRegistry,
   deleteEntityById,
   mergeInRegistry,
+  isMessageIndex,
 } from './graph-migration.js';
 import { loadCharacterMemories, saveCharacterMemories } from './longterm.js';
 import { loadSessionMemories, saveSessionMemories } from './session.js';
@@ -101,33 +102,59 @@ function absorbNames(target, names) {
 
 /**
  * Returns the entities of the long-term and the session registry as the panel
- * shows them: one row per name and type, most recently seen first. The same
- * entity in both registries becomes one row with the memories of both.
+ * shows them: one row per name and type, most recently mentioned first. The
+ * same entity in both registries becomes one row with the memories of both.
+ *
+ * Two values say when a row was last seen, and they are different things:
+ * `last_seen` is a message number in the open chat, present only when the
+ * entity came up in this chat. `last_seen_ts` is the clock time of the newest
+ * memory that mentions the entity, in any chat.
  *
  * @param {string|null} characterName - Character whose long-term registry is read.
  * @returns {Array<Object>} Copies: changing a row changes nothing that is stored.
  */
 export function listEntities(characterName) {
   const rows = new Map();
-  const stored = [
-    ...(characterName ? loadCharacterEntityRegistry(characterName) : []),
-    ...loadSessionEntityRegistry(),
-  ];
-  for (const entity of stored) {
+  const longTerm = characterName ? loadCharacterEntityRegistry(characterName) : [];
+  const session = loadSessionEntityRegistry();
+  const inChat = new Set(session);
+  for (const entity of [...longTerm, ...session]) {
     // Two entities can share a name and differ by type: a place "Hollow" and
     // a character "Hollow" are two rows.
     const key = `${nameKey(entity.name)}|${typeOf(entity)}`;
+    // A message number from the long-term registry belongs to whichever chat
+    // produced it, so only the session registry's is kept.
+    const chatIndex =
+      inChat.has(entity) && isMessageIndex(entity.last_seen) ? entity.last_seen : null;
     const row = rows.get(key);
     if (!row) {
-      rows.set(key, { ...entity, memory_ids: [...(entity.memory_ids ?? [])] });
+      rows.set(key, {
+        ...entity,
+        memory_ids: [...(entity.memory_ids ?? [])],
+        last_seen: chatIndex,
+      });
       continue;
     }
     for (const id of entity.memory_ids ?? []) {
       if (!row.memory_ids.includes(id)) row.memory_ids.push(id);
     }
-    row.last_seen = Math.max(row.last_seen ?? 0, entity.last_seen ?? 0);
+    if (chatIndex != null) row.last_seen = Math.max(row.last_seen ?? 0, chatIndex);
   }
-  return [...rows.values()].sort((a, b) => (b.last_seen ?? 0) - (a.last_seen ?? 0));
+
+  const written = new Map();
+  const memories = [
+    ...(characterName ? loadCharacterMemories(characterName) : []),
+    ...loadSessionMemories(),
+  ];
+  for (const mem of memories) {
+    if (mem.id && Number.isFinite(mem.ts)) written.set(mem.id, mem.ts);
+  }
+  for (const row of rows.values()) {
+    row.last_seen_ts = Math.max(0, ...row.memory_ids.map((id) => written.get(id) ?? 0));
+  }
+  return [...rows.values()].sort(
+    (a, b) => b.last_seen_ts - a.last_seen_ts || (b.last_seen ?? -1) - (a.last_seen ?? -1),
+  );
 }
 
 /**

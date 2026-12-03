@@ -15,11 +15,13 @@ import {
   saveCharacterEntityRegistry,
   loadSessionEntityRegistry,
   saveSessionEntityRegistry,
+  reconcileEntityRegistry,
 } from '../graph-migration.js';
 import { loadCharacterMemories, saveCharacterMemories } from '../longterm.js';
 import { loadSessionMemories, saveSessionMemories } from '../session.js';
 import { getStateCard, replaceStateCard } from '../state-ledger.js';
 import { listEntities, retypeEntity, deleteEntity, mergeEntities } from '../entities.js';
+import { describeLastSeen } from '../ui.js';
 
 const entity = (id, name, type, memoryIds, lastSeen = 1) => ({
   id,
@@ -197,4 +199,79 @@ test('without a character only the session registry is touched', async () => {
     loadCharacterEntityRegistry('Elara').some((e) => e.name === 'Mira'),
     true,
   );
+});
+
+test('listEntities: last seen is a message number in this chat or a date, never a mix', async () => {
+  resetHost();
+  host.extension_settings[MODULE_NAME] = { ...structuredClone(defaultSettings), enabled: true };
+  host.chatMetadata[META_KEY] = {};
+  const older = Date.UTC(2026, 10, 1);
+  const newer = older + 86400000;
+  saveCharacterEntityRegistry('Elara', [entity('e1', 'Mara', 'character', ['lt1'], 3)]);
+  saveCharacterMemories('Elara', [
+    { ...memory('lt1', 'Mara guards the gate.', ['e1']), ts: older },
+  ]);
+  await saveSessionEntityRegistry([entity('e2', 'Finn', 'character', ['s1'], 12)]);
+  await saveSessionMemories([{ ...memory('s1', 'Finn lost the ledger.', ['e2']), ts: newer }]);
+
+  const list = listEntities('Elara');
+  // Newest memory first.
+  assert.deepEqual(
+    list.map((e) => e.name),
+    ['Finn', 'Mara'],
+  );
+  const finn = list.find((e) => e.name === 'Finn');
+  const mara = list.find((e) => e.name === 'Mara');
+  // Finn came up in this chat: a message number.
+  assert.equal(finn.last_seen, 12);
+  assert.equal(describeLastSeen(finn), 'msg #12');
+  // Mara is only known from other chats: their message numbers mean nothing
+  // here, so the date of her newest memory is shown.
+  assert.equal(mara.last_seen, null);
+  assert.equal(mara.last_seen_ts, older);
+  assert.equal(describeLastSeen(mara), new Date(older).toLocaleDateString());
+});
+
+test('reconcile: a clock time is never stored as a message index', () => {
+  const now = Date.UTC(2026, 11, 3);
+  const memories = [
+    { id: 'm1', content: 'Mara guards the gate.', ts: now, entities: ['e1'] },
+    {
+      id: 'm2',
+      content: 'Mara sleeps little.',
+      ts: now,
+      entities: ['e1'],
+      source_messages: [[20, 27]],
+    },
+  ];
+  // What the old code left behind: the memory's timestamp as "last seen".
+  const registry = [
+    {
+      id: 'e1',
+      name: 'Mara',
+      type: 'character',
+      aliases: [],
+      memory_ids: ['m1', 'm2'],
+      first_seen: 4,
+      last_seen: now,
+    },
+  ];
+  reconcileEntityRegistry(registry, memories);
+  assert.equal(registry[0].last_seen, 27);
+
+  // No linked memory knows its place in the chat: the broken value is replaced.
+  const bare = [{ id: 'm1', content: 'Mara guards the gate.', ts: now, entities: ['e1'] }];
+  const broken = [
+    {
+      id: 'e1',
+      name: 'Mara',
+      type: 'character',
+      aliases: [],
+      memory_ids: ['m1'],
+      first_seen: 4,
+      last_seen: now,
+    },
+  ];
+  reconcileEntityRegistry(broken, bare);
+  assert.equal(broken[0].last_seen, 4);
 });

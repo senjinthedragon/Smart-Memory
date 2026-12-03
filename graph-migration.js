@@ -27,6 +27,8 @@
  * saveSessionEntityRegistry    - persists the session-scoped entity registry to chatMetadata
  * clearSessionEntityRegistry   - empties the session-scoped entity registry in chatMetadata
  * resolveEntityNames           - maps raw extracted name strings to entity ids, upserting new entities
+ * isMessageIndex               - whether a stored value can be a position in a chat
+ * memoryPosition               - the message index a memory belongs to, or null
  * reconcileEntityRegistry      - repairs entity registry links after memories are replaced (e.g. post-consolidation)
  * deleteEntityById              - removes an entity from a registry and scrubs its id from all memory entities arrays
  * mergeInRegistry              - merges a source entity into a target by id within one registry
@@ -319,6 +321,29 @@ export function resolveEntityNames(mem, rawNames, messageIndex, registry) {
 // ---- Entity registry reconciliation ----------------------------------------
 
 /**
+ * Whether a stored value can be a position in a chat. Anything from a
+ * millisecond clock is far outside the range.
+ * @param {*} value
+ * @returns {boolean}
+ */
+export function isMessageIndex(value) {
+  return Number.isInteger(value) && value >= 0 && value < 1e9;
+}
+
+/**
+ * The position in the chat a memory belongs to: the message it became true
+ * at, or the end of the passage it was extracted from.
+ * @param {Object} mem
+ * @returns {number|null} A message index, or null when the memory has none.
+ */
+export function memoryPosition(mem) {
+  if (isMessageIndex(mem?.valid_from)) return mem.valid_from;
+  const range = Array.isArray(mem?.source_messages) ? mem.source_messages.at(-1) : null;
+  const end = Number(range?.[1]);
+  return range && isMessageIndex(end) ? end : null;
+}
+
+/**
  * Repairs entity registry links after memory IDs change (e.g. after consolidation
  * replaces old memories with new ones that have fresh IDs).
  *
@@ -387,10 +412,18 @@ export function reconcileEntityRegistry(entityRegistry, currentMemories) {
       }
     }
 
-    // Update last_seen to the highest valid_from/ts among still-linked memories.
+    // last_seen is a message index. Take it from the linked memories that
+    // know where in the chat they come from. A memory's ts is a clock time:
+    // it used to be written here, which showed as "last seen msg
+    // #1733150000000". Such a value is replaced.
     if (entity.memory_ids.length > 0) {
       const linked = currentMemories.filter((m) => entity.memory_ids.includes(m.id));
-      entity.last_seen = Math.max(...linked.map((m) => m.valid_from ?? m.ts ?? 0));
+      const positions = linked.map(memoryPosition).filter((p) => p != null);
+      if (positions.length > 0) {
+        entity.last_seen = Math.max(...positions);
+      } else if (!isMessageIndex(entity.last_seen)) {
+        entity.last_seen = isMessageIndex(entity.first_seen) ? entity.first_seen : 0;
+      }
     }
   }
 
@@ -478,7 +511,7 @@ export function mergeInRegistry(sourceId, targetId, registry, memories) {
   }
 
   // Advance last_seen.
-  target.last_seen = Math.max(target.last_seen ?? 0, source.last_seen ?? 0);
+  target.last_seen = Math.max(0, ...[target.last_seen, source.last_seen].filter(isMessageIndex));
 
   // Rewrite entity refs in the memory array.
   for (const mem of memories) {
