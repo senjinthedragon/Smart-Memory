@@ -72,6 +72,7 @@ import {
   showQueuedRepair,
 } from './ui.js';
 import { showError, panelJob, isCatchUpRunning } from './settings-shared.js';
+import { bindCheckbox } from './settings-bindings.js';
 
 /**
  * Binds the Memorize Chat button and its Cancel.
@@ -318,22 +319,11 @@ export function bindMemoryGraph() {
 
 /**
  * Binds the continuity checker: its settings and the button that checks now.
- * @param {object} s - The extension's settings, for the values the controls start with.
  */
-export function bindContinuity(s) {
-  $('#sm_auto_check')
-    .prop('checked', s.continuity_auto_check)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].continuity_auto_check = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+export function bindContinuity() {
+  bindCheckbox('sm_auto_check', 'continuity_auto_check');
 
-  $('#sm_auto_repair')
-    .prop('checked', s.continuity_auto_repair)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].continuity_auto_repair = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+  bindCheckbox('sm_auto_repair', 'continuity_auto_repair');
 
   $('#sm_check_continuity').on('click', async function () {
     if (state.continuityCheckRunning) return;

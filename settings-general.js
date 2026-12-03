@@ -42,6 +42,7 @@ import { clearUnifiedSlot, injectUnified, maybeInjectUnified } from './unified-i
 import { getSelectedCharacterName } from './pipeline-state.js';
 import { autoTuneBudgets } from './budgets.js';
 import { updateShortTermUI, updateTokenDisplay } from './ui.js';
+import { bindCheckbox, bindSlider } from './settings-bindings.js';
 
 /**
  * Shows the per-tier position, depth and role blocks only when they have an
@@ -74,19 +75,9 @@ export function applyInjectionOverrideUI() {
  * @param {object} s - The extension's settings, for the values the controls start with.
  */
 export function bindGeneral(s) {
-  $('#sm_show_activity_indicator')
-    .prop('checked', s.show_activity_indicator ?? true)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].show_activity_indicator = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+  bindCheckbox('sm_show_activity_indicator', 'show_activity_indicator');
 
-  $('#sm_verbose_logging')
-    .prop('checked', s.verbose_logging)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].verbose_logging = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+  bindCheckbox('sm_verbose_logging', 'verbose_logging');
 
   $('#sm_auto_tune_budgets')
     .prop('checked', s.auto_tune_budgets ?? false)
@@ -146,16 +137,7 @@ export function bindGeneral(s) {
       maybeInjectUnified();
     });
 
-  const refreshPeriod = s.injection_refresh_period ?? 1;
-  $('#sm_injection_refresh_period')
-    .val(refreshPeriod)
-    .on('input', function () {
-      const val = parseInt($(this).val(), 10);
-      $('#sm_injection_refresh_period_value').text(val);
-      extension_settings[MODULE_NAME].injection_refresh_period = val;
-      saveSettingsDebounced();
-    });
-  $('#sm_injection_refresh_period_value').text(refreshPeriod);
+  bindSlider('sm_injection_refresh_period', 'injection_refresh_period');
 
   $('#sm_macros_enabled')
     .prop('checked', s.macros_enabled ?? false)

@@ -31,7 +31,6 @@
 
 import {
   extension_prompt_types,
-  extension_prompt_roles,
   setExtensionPrompt,
   saveSettingsDebounced,
 } from '../../../../script.js';
@@ -70,66 +69,28 @@ import {
   updateTokenDisplay,
 } from './ui.js';
 import { panelJob, isCatchUpRunning, refusedInReadOnly } from './settings-shared.js';
+import {
+  bindCheckbox,
+  bindSlider,
+  bindNumber,
+  bindText,
+  bindPlacement,
+} from './settings-bindings.js';
 
 /**
  * Binds the short-term summary: its settings, the Summarize Now button and
  * the box the summary can be edited in.
- * @param {object} s - The extension's settings, for the values the controls start with.
  */
-export function bindShortTerm(s) {
-  $('#sm_compaction_enabled')
-    .prop('checked', s.compaction_enabled)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].compaction_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+export function bindShortTerm() {
+  bindCheckbox('sm_compaction_enabled', 'compaction_enabled');
 
-  $('#sm_compaction_threshold')
-    .val(s.compaction_threshold)
-    .on('input', function () {
-      const val = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].compaction_threshold = val;
-      $('#sm_compaction_threshold_value').text(val + '%');
-      saveSettingsDebounced();
-    });
-  $('#sm_compaction_threshold_value').text(s.compaction_threshold + '%');
+  bindSlider('sm_compaction_threshold', 'compaction_threshold', { suffix: '%' });
 
-  $('#sm_compaction_response_length')
-    .val(s.compaction_response_length)
-    .on('input', function () {
-      const val = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].compaction_response_length = val;
-      $('#sm_compaction_response_length_value').text(val);
-      saveSettingsDebounced();
-    });
-  $('#sm_compaction_response_length_value').text(s.compaction_response_length);
+  bindSlider('sm_compaction_response_length', 'compaction_response_length');
 
-  $('#sm_compaction_template')
-    .val(s.compaction_template)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].compaction_template = $(this).val();
-      saveSettingsDebounced();
-    });
+  bindText('sm_compaction_template', 'compaction_template');
 
-  $(`input[name="sm_compaction_position"][value="${s.compaction_position}"]`).prop('checked', true);
-  $('input[name="sm_compaction_position"]').on('change', function () {
-    extension_settings[MODULE_NAME].compaction_position = parseInt($(this).val(), 10);
-    saveSettingsDebounced();
-  });
-
-  $('#sm_compaction_depth')
-    .val(s.compaction_depth)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].compaction_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_compaction_role')
-    .val(s.compaction_role)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].compaction_role = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
+  bindPlacement('compaction');
 
   $('#sm_summarize_now').on('click', async function () {
     if (isCatchUpRunning()) return;
@@ -170,60 +131,25 @@ export function bindShortTerm(s) {
 /**
  * Binds the canon: its settings, the Generate Canon button and the box the
  * canon can be edited in.
- * @param {object} s - The extension's settings, for the values the controls start with.
  */
-export function bindCanon(s) {
-  $('#sm_canon_enabled')
-    .prop('checked', s.canon_enabled ?? true)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].canon_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-      if (!extension_settings[MODULE_NAME].canon_enabled) {
-        setExtensionPrompt(PROMPT_KEY_CANON, '', extension_prompt_types.NONE, 0);
-        updateTokenDisplay();
-      } else {
-        injectCanon(getSelectedCharacterName());
-        updateTokenDisplay();
-      }
-    });
-
-  $('#sm_canon_inject_budget')
-    .val(s.canon_inject_budget)
-    .on('input', function () {
-      const val = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].canon_inject_budget = val;
-      $('#sm_canon_inject_budget_value').text(val);
-      saveSettingsDebounced();
-      reinjectAfterBudgetChange(getSelectedCharacterName());
-    });
-  $('#sm_canon_inject_budget_value').text(s.canon_inject_budget);
-
-  $('#sm_canon_template')
-    .val(s.canon_template)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].canon_template = $(this).val();
-      saveSettingsDebounced();
-    });
-
-  $(`input[name="sm_canon_position"][value="${s.canon_position}"]`).prop('checked', true);
-  $('input[name="sm_canon_position"]').on('change', function () {
-    extension_settings[MODULE_NAME].canon_position = parseInt($(this).val(), 10);
-    saveSettingsDebounced();
+export function bindCanon() {
+  bindCheckbox('sm_canon_enabled', 'canon_enabled', () => {
+    if (!extension_settings[MODULE_NAME].canon_enabled) {
+      setExtensionPrompt(PROMPT_KEY_CANON, '', extension_prompt_types.NONE, 0);
+      updateTokenDisplay();
+    } else {
+      injectCanon(getSelectedCharacterName());
+      updateTokenDisplay();
+    }
   });
 
-  $('#sm_canon_depth')
-    .val(s.canon_depth)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].canon_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
+  bindSlider('sm_canon_inject_budget', 'canon_inject_budget', {
+    after: () => reinjectAfterBudgetChange(getSelectedCharacterName()),
+  });
 
-  $('#sm_canon_role')
-    .val(s.canon_role)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].canon_role = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
+  bindText('sm_canon_template', 'canon_template');
+
+  bindPlacement('canon');
 
   // Allow manual edits to the canon textarea to take effect immediately.
   $('#sm_canon_display').on('input', function () {
@@ -275,12 +201,7 @@ export function bindCanon(s) {
  * @param {object} s - The extension's settings, for the values the controls start with.
  */
 export function bindConsolidation(s) {
-  $('#sm_consolidate_enabled')
-    .prop('checked', s.consolidation_enabled ?? true)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].consolidation_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+  bindCheckbox('sm_consolidate_enabled', 'consolidation_enabled');
 
   for (const [type, defVal] of [
     ['fact', 4],
@@ -323,88 +244,27 @@ export function bindConsolidation(s) {
 
 /**
  * Binds long-term memory: its settings, Extract Now and Clear.
- * @param {object} s - The extension's settings, for the values the controls start with.
  */
-export function bindLongTerm(s) {
-  $('#sm_longterm_enabled')
-    .prop('checked', s.longterm_enabled)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].longterm_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-      injectMemories(getSelectedCharacterName()).catch(console.error);
-    });
+export function bindLongTerm() {
+  bindCheckbox('sm_longterm_enabled', 'longterm_enabled', () =>
+    injectMemories(getSelectedCharacterName()).catch(console.error),
+  );
 
-  $('#sm_longterm_extract_every')
-    .val(s.longterm_extract_every)
-    .on('input', function () {
-      const val = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].longterm_extract_every = val;
-      $('#sm_longterm_extract_every_value').text(val);
-      saveSettingsDebounced();
-    });
-  $('#sm_longterm_extract_every_value').text(s.longterm_extract_every);
+  bindSlider('sm_longterm_extract_every', 'longterm_extract_every');
 
-  $('#sm_longterm_max_memories')
-    .val(s.longterm_max_memories)
-    .on('input', function () {
-      const val = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].longterm_max_memories = val;
-      $('#sm_longterm_max_memories_value').text(val);
-      saveSettingsDebounced();
-    });
-  $('#sm_longterm_max_memories_value').text(s.longterm_max_memories);
+  bindSlider('sm_longterm_max_memories', 'longterm_max_memories');
 
-  $('#sm_longterm_template')
-    .val(s.longterm_template)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].longterm_template = $(this).val();
-      saveSettingsDebounced();
-    });
+  bindText('sm_longterm_template', 'longterm_template');
 
-  $(`input[name="sm_longterm_position"][value="${s.longterm_position}"]`).prop('checked', true);
-  $('input[name="sm_longterm_position"]').on('change', function () {
-    extension_settings[MODULE_NAME].longterm_position = parseInt($(this).val(), 10);
-    saveSettingsDebounced();
+  bindPlacement('longterm');
+
+  bindNumber('sm_longterm_triggered_depth', 'longterm_triggered_depth', { on: 'change' });
+
+  bindCheckbox('sm_longterm_triggers_enabled', 'longterm_triggers_enabled');
+
+  bindSlider('sm_longterm_inject_budget', 'longterm_inject_budget', {
+    after: () => reinjectAfterBudgetChange(getSelectedCharacterName()),
   });
-
-  $('#sm_longterm_depth')
-    .val(s.longterm_depth)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].longterm_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_longterm_role')
-    .val(s.longterm_role)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].longterm_role = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_longterm_triggered_depth')
-    .val(s.longterm_triggered_depth ?? 4)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].longterm_triggered_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_longterm_triggers_enabled')
-    .prop('checked', s.longterm_triggers_enabled ?? false)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].longterm_triggers_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
-
-  $('#sm_longterm_inject_budget_value').text(s.longterm_inject_budget ?? 500);
-  $('#sm_longterm_inject_budget')
-    .val(s.longterm_inject_budget ?? 500)
-    .on('input', function () {
-      const v = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].longterm_inject_budget = v;
-      $('#sm_longterm_inject_budget_value').text(v);
-      saveSettingsDebounced();
-      reinjectAfterBudgetChange(getSelectedCharacterName());
-    });
 
   $('#sm_extract_now').on('click', async function () {
     if (isCatchUpRunning()) return;
@@ -477,74 +337,21 @@ export function bindLongTerm(s) {
 
 /**
  * Binds session memory: its settings, Extract Now and Clear.
- * @param {object} s - The extension's settings, for the values the controls start with.
  */
-export function bindSession(s) {
-  $('#sm_session_enabled')
-    .prop('checked', s.session_enabled)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].session_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-      injectSessionMemories();
-    });
+export function bindSession() {
+  bindCheckbox('sm_session_enabled', 'session_enabled', () => injectSessionMemories());
 
-  $('#sm_session_extract_every')
-    .val(s.session_extract_every)
-    .on('input', function () {
-      const val = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].session_extract_every = val;
-      $('#sm_session_extract_every_value').text(val);
-      saveSettingsDebounced();
-    });
-  $('#sm_session_extract_every_value').text(s.session_extract_every);
+  bindSlider('sm_session_extract_every', 'session_extract_every');
 
-  $('#sm_session_max_memories')
-    .val(s.session_max_memories)
-    .on('input', function () {
-      const val = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].session_max_memories = val;
-      $('#sm_session_max_memories_value').text(val);
-      saveSettingsDebounced();
-    });
-  $('#sm_session_max_memories_value').text(s.session_max_memories);
+  bindSlider('sm_session_max_memories', 'session_max_memories');
 
-  $('#sm_session_template')
-    .val(s.session_template)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].session_template = $(this).val();
-      saveSettingsDebounced();
-    });
+  bindText('sm_session_template', 'session_template');
 
-  $(`input[name="sm_session_position"][value="${s.session_position}"]`).prop('checked', true);
-  $('input[name="sm_session_position"]').on('change', function () {
-    extension_settings[MODULE_NAME].session_position = parseInt($(this).val(), 10);
-    saveSettingsDebounced();
+  bindPlacement('session');
+
+  bindSlider('sm_session_inject_budget', 'session_inject_budget', {
+    after: () => reinjectAfterBudgetChange(getSelectedCharacterName()),
   });
-
-  $('#sm_session_depth')
-    .val(s.session_depth)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].session_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_session_role')
-    .val(s.session_role)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].session_role = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_session_inject_budget_value').text(s.session_inject_budget ?? 400);
-  $('#sm_session_inject_budget')
-    .val(s.session_inject_budget ?? 400)
-    .on('input', function () {
-      const v = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].session_inject_budget = v;
-      $('#sm_session_inject_budget_value').text(v);
-      saveSettingsDebounced();
-      reinjectAfterBudgetChange(getSelectedCharacterName());
-    });
 
   $('#sm_extract_session_now').on('click', async function () {
     if (isCatchUpRunning()) return;
@@ -600,18 +407,14 @@ export function bindSession(s) {
  * @param {object} s - The extension's settings, for the values the controls start with.
  */
 export function bindProfiles(s) {
-  $('#sm_profiles_enabled')
-    .prop('checked', s.profiles_enabled)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].profiles_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-      if (!extension_settings[MODULE_NAME].profiles_enabled) {
-        setExtensionPrompt(PROMPT_KEY_PROFILES, '', extension_prompt_types.NONE, 0);
-        updateTokenDisplay();
-      } else {
-        injectProfiles(getSelectedCharacterName());
-      }
-    });
+  bindCheckbox('sm_profiles_enabled', 'profiles_enabled', () => {
+    if (!extension_settings[MODULE_NAME].profiles_enabled) {
+      setExtensionPrompt(PROMPT_KEY_PROFILES, '', extension_prompt_types.NONE, 0);
+      updateTokenDisplay();
+    } else {
+      injectProfiles(getSelectedCharacterName());
+    }
+  });
 
   const $profilesThresholdVal = $('#sm_profiles_stale_threshold_value');
   const formatProfilesThreshold = (v) => (v >= 60 ? `${Math.round(v / 60)}h` : `${v}m`);
@@ -684,21 +487,14 @@ export function bindProfiles(s) {
     injectProfiles(getSelectedCharacterName());
   });
 
-  $('#sm_profiles_depth')
-    .val(s.profiles_depth ?? 1)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].profiles_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-      injectProfiles(getSelectedCharacterName());
-    });
+  bindNumber('sm_profiles_depth', 'profiles_depth', {
+    after: () => injectProfiles(getSelectedCharacterName()),
+  });
 
-  $('#sm_profiles_role')
-    .val(s.profiles_role ?? extension_prompt_roles.SYSTEM)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].profiles_role = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-      injectProfiles(getSelectedCharacterName());
-    });
+  bindNumber('sm_profiles_role', 'profiles_role', {
+    on: 'change',
+    after: () => injectProfiles(getSelectedCharacterName()),
+  });
 
   updateProfilesUI(loadProfiles(getSelectedCharacterName()));
 }

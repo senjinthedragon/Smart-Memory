@@ -44,6 +44,7 @@ import {
   hasEmbeddingApiKey,
 } from './embeddings.js';
 import { updateEmbeddingNotice } from './ui.js';
+import { bindCheckbox, bindText } from './settings-bindings.js';
 
 /**
  * Fills a model dropdown from the list of installed models and selects the
@@ -302,12 +303,7 @@ export function bindModelSource(s) {
       saveSettingsDebounced();
     });
 
-  $('#sm_openai_compat_model')
-    .val(s.openai_compat_model ?? '')
-    .on('input', function () {
-      extension_settings[MODULE_NAME].openai_compat_model = $(this).val().trim();
-      saveSettingsDebounced();
-    });
+  bindText('sm_openai_compat_model', 'openai_compat_model', { trim: true });
 
   // Generation budget slider + unlimited checkbox
   const genBudget = s.generation_budget ?? 8192;
@@ -501,12 +497,7 @@ export function bindEmbeddings(s) {
     );
   }
 
-  $('#sm_embedding_keep')
-    .prop('checked', s.embedding_keep)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].embedding_keep = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+  bindCheckbox('sm_embedding_keep', 'embedding_keep');
 
   $('#sm_embedding_test').on('click', async function () {
     const $btn = $(this);

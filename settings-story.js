@@ -72,55 +72,23 @@ import {
   updateTokenDisplay,
 } from './ui.js';
 import { panelJob, isCatchUpRunning, refusedInReadOnly } from './settings-shared.js';
+import { bindCheckbox, bindSlider, bindPlacement } from './settings-bindings.js';
 
 /**
  * Binds the relationship history: its settings, the form that adds a pair,
  * and Clear.
- * @param {object} s - The extension's settings, for the values the controls start with.
  */
-export function bindRelationships(s) {
-  $('#sm_relationships_enabled')
-    .prop('checked', s.relationships_enabled ?? true)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].relationships_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-      const characterName = getSelectedCharacterName();
-      injectRelationshipHistory(characterName);
-    });
-
-  $('#sm_relationships_inject_budget_value').text(s.relationships_inject_budget ?? 250);
-  $('#sm_relationships_inject_budget')
-    .val(s.relationships_inject_budget ?? 250)
-    .on('input', function () {
-      const v = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].relationships_inject_budget = v;
-      $('#sm_relationships_inject_budget_value').text(v);
-      saveSettingsDebounced();
-      reinjectAfterBudgetChange(getSelectedCharacterName());
-    });
-
-  $(`input[name="sm_relationships_position"][value="${s.relationships_position ?? 1}"]`).prop(
-    'checked',
-    true,
-  );
-  $('input[name="sm_relationships_position"]').on('change', function () {
-    extension_settings[MODULE_NAME].relationships_position = parseInt($(this).val(), 10);
-    saveSettingsDebounced();
+export function bindRelationships() {
+  bindCheckbox('sm_relationships_enabled', 'relationships_enabled', () => {
+    const characterName = getSelectedCharacterName();
+    injectRelationshipHistory(characterName);
   });
 
-  $('#sm_relationships_depth')
-    .val(s.relationships_depth ?? 5)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].relationships_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
+  bindSlider('sm_relationships_inject_budget', 'relationships_inject_budget', {
+    after: () => reinjectAfterBudgetChange(getSelectedCharacterName()),
+  });
 
-  $('#sm_relationships_role')
-    .val(s.relationships_role ?? 0)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].relationships_role = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
+  bindPlacement('relationships');
 
   $('#sm_add_relationship').on('click', function () {
     $('#sm_relationship_add_form').removeData('editing').show();
@@ -207,53 +175,15 @@ export function bindPerspectives(s) {
       injectEpistemicKnowledge(characterName, characterName);
     });
 
-  $('#sm_epistemic_inject_unaware')
-    .prop('checked', s.epistemic_inject_unaware ?? true)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].epistemic_inject_unaware = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+  bindCheckbox('sm_epistemic_inject_unaware', 'epistemic_inject_unaware');
 
-  $('#sm_epistemic_secondhand_framing')
-    .prop('checked', s.epistemic_secondhand_framing ?? true)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].epistemic_secondhand_framing = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+  bindCheckbox('sm_epistemic_secondhand_framing', 'epistemic_secondhand_framing');
 
-  $('#sm_epistemic_inject_budget_value').text(s.epistemic_inject_budget ?? 200);
-  $('#sm_epistemic_inject_budget')
-    .val(s.epistemic_inject_budget ?? 200)
-    .on('input', function () {
-      const v = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].epistemic_inject_budget = v;
-      $('#sm_epistemic_inject_budget_value').text(v);
-      saveSettingsDebounced();
-      reinjectAfterBudgetChange(getSelectedCharacterName());
-    });
-
-  $(`input[name="sm_epistemic_position"][value="${s.epistemic_position ?? 1}"]`).prop(
-    'checked',
-    true,
-  );
-  $('input[name="sm_epistemic_position"]').on('change', function () {
-    extension_settings[MODULE_NAME].epistemic_position = parseInt($(this).val(), 10);
-    saveSettingsDebounced();
+  bindSlider('sm_epistemic_inject_budget', 'epistemic_inject_budget', {
+    after: () => reinjectAfterBudgetChange(getSelectedCharacterName()),
   });
 
-  $('#sm_epistemic_depth')
-    .val(s.epistemic_depth ?? 1)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].epistemic_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_epistemic_role')
-    .val(s.epistemic_role ?? 0)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].epistemic_role = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
+  bindPlacement('epistemic');
 
   // Show/hide the target field when type changes to/from "hiding".
   $('#sm_ep_type').on('change', function () {
@@ -349,101 +279,28 @@ export function bindStateLedger(s) {
       injectStateLedger();
     });
 
-  $('#sm_state_ledger_inject_budget_value').text(s.state_ledger_inject_budget ?? 200);
-  $('#sm_state_ledger_inject_budget')
-    .val(s.state_ledger_inject_budget ?? 200)
-    .on('input', function () {
-      const v = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].state_ledger_inject_budget = v;
-      $('#sm_state_ledger_inject_budget_value').text(v);
-      saveSettingsDebounced();
-      reinjectAfterBudgetChange(getSelectedCharacterName());
-    });
-
-  $(`input[name="sm_state_ledger_position"][value="${s.state_ledger_position ?? 1}"]`).prop(
-    'checked',
-    true,
-  );
-  $('input[name="sm_state_ledger_position"]').on('change', function () {
-    extension_settings[MODULE_NAME].state_ledger_position = parseInt($(this).val(), 10);
-    saveSettingsDebounced();
+  bindSlider('sm_state_ledger_inject_budget', 'state_ledger_inject_budget', {
+    after: () => reinjectAfterBudgetChange(getSelectedCharacterName()),
   });
 
-  $('#sm_state_ledger_depth')
-    .val(s.state_ledger_depth ?? 1)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].state_ledger_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_state_ledger_role')
-    .val(s.state_ledger_role ?? 0)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].state_ledger_role = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
+  bindPlacement('state_ledger');
 }
 
 /**
  * Binds the scenes: detection settings, Extract Now and Clear.
- * @param {object} s - The extension's settings, for the values the controls start with.
  */
-export function bindScenes(s) {
-  $('#sm_scene_enabled')
-    .prop('checked', s.scene_enabled)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].scene_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-      injectSceneHistory();
-    });
+export function bindScenes() {
+  bindCheckbox('sm_scene_enabled', 'scene_enabled', () => injectSceneHistory());
 
-  $('#sm_scene_ai_detect')
-    .prop('checked', s.scene_ai_detect)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].scene_ai_detect = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+  bindCheckbox('sm_scene_ai_detect', 'scene_ai_detect');
 
-  $('#sm_scene_max_history')
-    .val(s.scene_max_history)
-    .on('input', function () {
-      const val = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].scene_max_history = val;
-      $('#sm_scene_max_history_value').text(val);
-      saveSettingsDebounced();
-    });
-  $('#sm_scene_max_history_value').text(s.scene_max_history);
+  bindSlider('sm_scene_max_history', 'scene_max_history');
 
-  $(`input[name="sm_scene_position"][value="${s.scene_position}"]`).prop('checked', true);
-  $('input[name="sm_scene_position"]').on('change', function () {
-    extension_settings[MODULE_NAME].scene_position = parseInt($(this).val(), 10);
-    saveSettingsDebounced();
+  bindPlacement('scene');
+
+  bindSlider('sm_scene_inject_budget', 'scene_inject_budget', {
+    after: () => reinjectAfterBudgetChange(getSelectedCharacterName()),
   });
-
-  $('#sm_scene_depth')
-    .val(s.scene_depth)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].scene_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_scene_role')
-    .val(s.scene_role)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].scene_role = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_scene_inject_budget_value').text(s.scene_inject_budget ?? 300);
-  $('#sm_scene_inject_budget')
-    .val(s.scene_inject_budget ?? 300)
-    .on('input', function () {
-      const v = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].scene_inject_budget = v;
-      $('#sm_scene_inject_budget_value').text(v);
-      saveSettingsDebounced();
-      reinjectAfterBudgetChange(getSelectedCharacterName());
-    });
 
   $('#sm_extract_scenes_now').on('click', async function () {
     if (isCatchUpRunning()) return;
@@ -500,57 +357,17 @@ export function bindScenes(s) {
 
 /**
  * Binds the story arcs: their settings, Extract Now and Clear.
- * @param {object} s - The extension's settings, for the values the controls start with.
  */
-export function bindArcs(s) {
-  $('#sm_arcs_enabled')
-    .prop('checked', s.arcs_enabled)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].arcs_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-      injectArcs();
-    });
+export function bindArcs() {
+  bindCheckbox('sm_arcs_enabled', 'arcs_enabled', () => injectArcs());
 
-  $('#sm_arcs_max')
-    .val(s.arcs_max)
-    .on('input', function () {
-      const val = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].arcs_max = val;
-      $('#sm_arcs_max_value').text(val);
-      saveSettingsDebounced();
-    });
-  $('#sm_arcs_max_value').text(s.arcs_max);
+  bindSlider('sm_arcs_max', 'arcs_max');
 
-  $(`input[name="sm_arcs_position"][value="${s.arcs_position}"]`).prop('checked', true);
-  $('input[name="sm_arcs_position"]').on('change', function () {
-    extension_settings[MODULE_NAME].arcs_position = parseInt($(this).val(), 10);
-    saveSettingsDebounced();
+  bindPlacement('arcs');
+
+  bindSlider('sm_arcs_inject_budget', 'arcs_inject_budget', {
+    after: () => reinjectAfterBudgetChange(getSelectedCharacterName()),
   });
-
-  $('#sm_arcs_depth')
-    .val(s.arcs_depth)
-    .on('input', function () {
-      extension_settings[MODULE_NAME].arcs_depth = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_arcs_role')
-    .val(s.arcs_role)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].arcs_role = parseInt($(this).val(), 10);
-      saveSettingsDebounced();
-    });
-
-  $('#sm_arcs_inject_budget_value').text(s.arcs_inject_budget ?? 700);
-  $('#sm_arcs_inject_budget')
-    .val(s.arcs_inject_budget ?? 700)
-    .on('input', function () {
-      const v = parseInt($(this).val(), 10);
-      extension_settings[MODULE_NAME].arcs_inject_budget = v;
-      $('#sm_arcs_inject_budget_value').text(v);
-      saveSettingsDebounced();
-      reinjectAfterBudgetChange(getSelectedCharacterName());
-    });
 
   $('#sm_extract_arcs_now').on('click', async function () {
     if (isCatchUpRunning()) return;
@@ -597,12 +414,7 @@ export function bindArcs(s) {
  * @param {object} s - The extension's settings, for the values the controls start with.
  */
 export function bindRecap(s) {
-  $('#sm_recap_enabled')
-    .prop('checked', s.recap_enabled)
-    .on('change', function () {
-      extension_settings[MODULE_NAME].recap_enabled = $(this).prop('checked');
-      saveSettingsDebounced();
-    });
+  bindCheckbox('sm_recap_enabled', 'recap_enabled');
 
   $('#sm_recap_threshold')
     .val(s.recap_threshold_hours)

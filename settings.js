@@ -281,16 +281,16 @@ export function bindSettingsUI(ctrl) {
     syncExtractionFrequency();
   });
 
-  bindShortTerm(s);
-  bindCanon(s);
+  bindShortTerm();
+  bindCanon();
   bindConsolidation(s);
-  bindLongTerm(s);
-  bindRelationships(s);
+  bindLongTerm();
+  bindRelationships();
   bindPerspectives(s);
   bindStateLedger(s);
-  bindSession(s);
-  bindScenes(s);
-  bindArcs(s);
+  bindSession();
+  bindScenes();
+  bindArcs();
   bindRecap(s);
   bindMemorizeChat();
   bindClearChat();
@@ -298,7 +298,7 @@ export function bindSettingsUI(ctrl) {
   bindEmbeddings(s);
   bindProfiles(s);
   bindMemoryGraph();
-  bindContinuity(s);
+  bindContinuity();
   bindGeneral(s);
   bindAbout();
 

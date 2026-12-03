@@ -591,6 +591,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Now under canon, the read-only switch under the state ledger); they are
   with their own section again. The code of every handler is unchanged and
   bound in the same order. Nothing changes for users.
+- **Controls that only hold a setting share their code.** About a hundred
+  checkboxes, sliders, number fields, text boxes and radio groups each had
+  their own copy of the same few lines (show the stored value; on a change,
+  store and save). They are now one line each, calling a shared binder in
+  `settings-bindings.js`, and a tier's position, depth and role controls are
+  one call together. About 400 lines less. Nothing changes for users.
 - **Trigger keywords are requested for several memories in one call.**
   With model-suggested triggers on (Profile B, or the option under
   Long-term memory), every new memory used to cost its own model call. A
