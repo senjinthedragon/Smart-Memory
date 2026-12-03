@@ -164,6 +164,31 @@ export function bindSettingsUI(ctrl) {
   // <summary>. (A handler that stopped the click used to sit here. It ran at
   // document level, after the fact, and did nothing.)
 
+  // ---- Drawer height ---------------------------------------------------
+  // SillyTavern slides a drawer open and shut with jQuery and stops a slide
+  // that is still running when the header is clicked again. A stopped slide
+  // leaves the height it had reached on the element, and jQuery puts the
+  // overflow back to visible. From then on everything that makes the panel
+  // taller (a section opened, a list filled) is drawn over whatever follows
+  // the panel on the page. Once the sliding is over the leftovers are
+  // removed, so the drawer is as tall as its content again.
+  $('#smart_memory_settings .inline-drawer-toggle').on('click', function () {
+    const $content = $(this).closest('.inline-drawer').find('>.inline-drawer-content');
+    // SillyTavern's handler sits on the document and runs after this one.
+    setTimeout(() => {
+      $content.promise().done(() => {
+        if ($content.is(':animated')) return;
+        $content.css({
+          height: '',
+          'padding-top': '',
+          'padding-bottom': '',
+          'margin-top': '',
+          'margin-bottom': '',
+        });
+      });
+    }, 0);
+  });
+
   // ---- Master toggle ---------------------------------------------------
   $('#sm_enabled')
     .prop('checked', s.enabled)

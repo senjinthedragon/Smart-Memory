@@ -75,6 +75,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The panel could be drawn over what follows it on the Extensions
+  page.** SillyTavern stops a drawer's slide animation when its header is
+  clicked again before the slide has finished, and a stopped slide leaves
+  the height it had reached on the drawer with the overflow visible. After
+  that, opening a section such as Configuration, or a list filling up,
+  made the panel taller than its box and its lower part covered the next
+  block on the page (the Extras API field, for example). The panel now
+  removes the leftover height once the sliding is over. Reported by Senjin.
 - **The Add button of the memory lists stuck out of a narrow panel.** The
   text field next to it did not shrink below its default width, so on a
   phone with a panel narrower than about 370 px the button reached up to
