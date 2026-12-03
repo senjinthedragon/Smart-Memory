@@ -27,6 +27,7 @@
  * CHAT_SWITCHED            - sentinel thrown to leave a pass when the chat changed
  * chatSwitchGuard          - returns a check that turns true once the chat changes
  * getCurrentCharacterName  - the character SillyTavern has active
+ * getCurrentGroup          - the group that is open, or undefined
  * getSelectedCharacterName - the character the settings panel is showing
  * getChatCharacters        - every character a manual pass over the chat covers
  */
@@ -129,6 +130,22 @@ export function getCurrentCharacterName() {
 }
 
 /**
+ * Returns the group that is open, or undefined in a 1:1 chat.
+ *
+ * Ids are compared as strings. SillyTavern holds a group's id as a string
+ * and the selected id mostly as one too, but compares the two loosely
+ * itself, and a strict comparison finds no group when one side is a number.
+ *
+ * @param {Object} [context] - A context already fetched, to avoid fetching it again.
+ * @returns {Object|undefined}
+ */
+export function getCurrentGroup(context = getContext()) {
+  if (!context.groupId) return undefined;
+  const wanted = String(context.groupId);
+  return context.groups?.find((g) => String(g.id) === wanted);
+}
+
+/**
  * Returns the character name the settings panel should operate on.
  * In group chats this is the explicitly selected group member; in 1:1 chats
  * it is the active character.
@@ -155,7 +172,7 @@ export function getChatCharacters() {
     const name = getCurrentCharacterName();
     return name ? [name] : [];
   }
-  const group = context.groups?.find((g) => g.id === context.groupId);
+  const group = getCurrentGroup(context);
   if (!group) {
     const selected = getSelectedCharacterName();
     return selected ? [selected] : [];

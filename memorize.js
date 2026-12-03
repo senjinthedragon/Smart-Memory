@@ -127,9 +127,11 @@ export function cancelMemorizeChat() {
  * @param {string} job.panelCharacter - The character the panel shows.
  * @param {string|null} job.groupId - The group's id in a group chat.
  * @param {function(): boolean} job.stopped - True once nothing more may be asked or written.
- * @param {string} job.label - How every status line starts, for example "Catching up...".
+ * @param {string} job.label - How every status line starts, for example "Memorizing...".
  * @param {boolean} [job.profilesWithLastChunk=false] - Write profiles and canon as part of the last chunk's pass.
  * @returns {Promise<boolean>} True when every chunk was read to the end.
+ * @throws When a memory call fails. The chunk it failed on is not counted as
+ *   read, and the error says how far the run got.
  */
 async function extractInChunks({
   messages,
@@ -191,7 +193,7 @@ async function extractInChunks({
     const done = i;
     setStatusMessage(`${label} (${done}/${total} messages, ${Math.round((done / total) * 100)}%)`);
 
-    const { completed } = await runExtractionPass({
+    const { completed, failed } = await runExtractionPass({
       sessionMessages: chunk,
       longtermMessages: chunk,
       arcMessages: chunk,
@@ -206,6 +208,15 @@ async function extractInChunks({
     // extraction cutoff stays where it was. If the chat was left, the
     // injection slots and panels now belong to another chat.
     if (!completed) return false;
+    // A chunk whose memory call failed was not read. Carrying on would skip
+    // it for good, and the chunks after it would most likely fail the same
+    // way: stop here and say so.
+    if (failed) {
+      throw new Error(
+        `Stopped after ${done} of ${total} messages because a memory call failed: ${failed.message}`,
+        { cause: failed },
+      );
+    }
 
     // Every message of the chunk was read, so the cutoff goes after its
     // last one. A message that was deleted meanwhile is not found, which
@@ -253,7 +264,7 @@ export async function runMemorizeChat(characterName, characters) {
   // index.js sets this flag on every chat change or reload. From here on it
   // being true means the chat this run belongs to is no longer the open one.
   state.catchUpCancelled = false;
-  const run = { chatId: context.chatId, cancelled: false, chatLeft: false };
+  const run = { chatId: context.chatId, cancelled: false, chatLeft: false, failed: null };
   activeRun = run;
   // True from the moment SillyTavern starts to load or close a chat, which is
   // before the chat id changes and before index.js hears of it.
@@ -269,7 +280,9 @@ export async function runMemorizeChat(characterName, characters) {
   };
   // stopped: no further model calls or writes. Passed to the tier functions
   // as their abort check so a write after a slow model call is skipped too.
-  const stopped = () => run.cancelled || chatLeft();
+  // A failed memory call ends the run like a Cancel does: what was stored so
+  // far is kept and shown, nothing more is asked.
+  const stopped = () => run.cancelled || run.failed !== null || chatLeft();
 
   try {
     const settings = extension_settings[MODULE_NAME];
@@ -291,7 +304,9 @@ export async function runMemorizeChat(characterName, characters) {
       panelCharacter: characterName,
       groupId: context.groupId ?? null,
       stopped,
-      label: 'Catching up...',
+      label: 'Memorizing...',
+    }).catch((err) => {
+      run.failed = err;
     });
 
     if (!stopped()) {
@@ -523,6 +538,9 @@ export async function runMemorizeChat(characterName, characters) {
     updateTokenDisplay();
     saveSettingsDebounced();
 
+    // Thrown only now, after the panels show what the run did store.
+    if (run.failed) throw run.failed;
+
     if (stopped()) {
       setStatusMessage('Memorize Chat cancelled.');
       toastr.warning('Memorize Chat cancelled. Partial results have been saved.', 'Smart Memory', {
@@ -568,6 +586,7 @@ export async function runMemorizeChat(characterName, characters) {
  * @param {string} characterName - The character the panel shows.
  * @param {string[]} characters - Every character whose long-term memories are extracted.
  * @returns {Promise<'completed'|'empty'|'left'|'busy'>} 'empty': nothing to read. 'left': the chat was switched.
+ * @throws When a memory call fails. Read-only is off by then; the error says what to do.
  */
 export async function commitReadOnlyWindow(startIndex, characterName, characters) {
   if (state.extractionRunning || activeRun) return 'busy';
@@ -589,6 +608,13 @@ export async function commitReadOnlyWindow(startIndex, characterName, characters
       stopped: chatChanged,
       label: 'Committing read-only session...',
       profilesWithLastChunk: true,
+    }).catch((err) => {
+      if (chatChanged()) return;
+      setStatusMessage('The read-only session was not read completely.');
+      throw new Error(
+        `${err.message}. Read-only is off. Use Memorize Chat to read the rest of the session once the memory model responds.`,
+        { cause: err },
+      );
     });
     if (chatChanged()) return 'left';
     saveSettingsDebounced();

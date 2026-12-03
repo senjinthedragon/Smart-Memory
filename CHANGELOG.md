@@ -498,6 +498,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The check now notices the switch from the moment SillyTavern starts it.
   Discarding a read-only session could, the same way, hide a range of
   messages in the wrong chat; that is closed as well.
+- **A failed memory call lost the messages it should have read.** When the
+  memory model did not answer (not running, out of memory, a timeout), the
+  pass logged the error to the console, reported nothing, and still marked
+  the messages as read, so they were never extracted. The extraction
+  position now stays where it was and the next pass reads them again. The
+  status line says that extraction failed and why, `/sm-extract` reports
+  the failure instead of "complete", and Memorize Chat stops at the chunk
+  that failed, keeps what it stored so far and tells you how far it got,
+  instead of skipping the chunk and carrying on. Thanks to Avinash99b,
+  whose pull request pointed at this. (#12)
+- **Group members could come up empty.** The open group was looked up by
+  comparing ids strictly. SillyTavern holds the selected group's id as a
+  number in some places and compares loosely itself; in those cases the
+  group was not found, and the member selector and group passes had no
+  characters. Ids are compared as text now. Thanks to Avinash99b. (#12)
 
 ### Changed
 

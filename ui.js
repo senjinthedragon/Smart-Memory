@@ -105,6 +105,11 @@ import {
 import { loadCanon } from './canon.js';
 import { loadProfiles } from './profiles.js';
 import { listEntities, retypeEntity, deleteEntity, mergeEntities } from './entities.js';
+import {
+  getCurrentCharacterName,
+  getSelectedCharacterName,
+  getCurrentGroup,
+} from './pipeline-state.js';
 import { getUnifiedTierBreakdown, maybeInjectUnified } from './unified-inject.js';
 import { hasEmbeddingFailed } from './embeddings.js';
 import {
@@ -134,25 +139,6 @@ import {
 
 function getSettings() {
   return extension_settings[MODULE_NAME];
-}
-
-/** Returns the active character name, or null if no character is loaded. */
-function getCurrentCharacterName() {
-  const context = getContext();
-  return context.name2 || context.characterName || null;
-}
-
-/**
- * Returns the character name the settings panel should operate on.
- * Reads from the DOM selector which is always in sync with the index.js
- * selectedGroupCharacter variable, so no state import is needed here.
- * @returns {string|null}
- */
-function getSelectedCharacterName() {
-  if (getContext().groupId) {
-    return $('#sm_group_char_select').val() || null;
-  }
-  return getCurrentCharacterName();
 }
 
 // Timer that hides the continuity badge after a clean result.
@@ -326,8 +312,7 @@ export const PERSONAL_TIERS = [
  */
 export function getGroupMembers() {
   const context = getContext();
-  if (!context.groupId) return null;
-  const group = context.groups?.find((g) => g.id === context.groupId);
+  const group = getCurrentGroup(context);
   if (!group) return null;
   return (group.members ?? [])
     .map((avatarId) => context.characters.find((c) => c.avatar === avatarId)?.name)

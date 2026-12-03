@@ -988,3 +988,70 @@ test('solo: a model call that returns while the new chat is still loading writes
   // And the new chat can run a pass of its own afterwards.
   assert.equal(state.extractionRunning, false);
 });
+
+test('solo: a failed memory call leaves the extraction position, and the next pass reads the messages again', async () => {
+  await openChat(OPENING);
+  let down = true;
+  const calls = scriptedModel({
+    ...ANSWERS,
+    session: async () => {
+      if (down) throw new Error('Ollama responded with 500');
+      return ANSWERS.session;
+    },
+  });
+
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+  await settle();
+  // Nothing was read, so nothing is marked as read.
+  assert.equal(host.chatMetadata[META_KEY]?.lastExtractCutoff, undefined);
+  assert.equal(state.extractionRunning, false);
+
+  down = false;
+  await playTurn('And the price?', '"Forty silver, as agreed."');
+  await settle();
+
+  const sessionPrompts = calls.filter((c) => c.task === 'session').map((c) => c.prompt);
+  // The exchange whose pass failed is in the next pass's prompt.
+  assert.ok(sessionPrompts.at(-1).includes('Two days. Come to the east door.'));
+  assert.ok(host.chatMetadata[META_KEY].lastExtractCutoff > 0);
+});
+
+test('/sm-extract reports a failed memory call instead of "complete"', async () => {
+  await openChat(OPENING);
+  scriptedModel({
+    ...ANSWERS,
+    longterm: async () => {
+      throw new Error('Ollama responded with 500');
+    },
+  });
+
+  const result = await slashCommand('sm-extract').callback();
+
+  assert.match(result, /failed.*500/);
+  assert.equal(host.chatMetadata[META_KEY]?.lastExtractCutoff, undefined);
+});
+
+test('Memorize Chat stops at a failed memory call and does not count the chunk as read', async () => {
+  await openChat(longChat(), { compaction_enabled: false });
+  let sessionCalls = 0;
+  const calls = scriptedModel({
+    ...ANSWERS,
+    session: async () => {
+      sessionCalls++;
+      // The model goes away during the second chunk.
+      if (sessionCalls === 2) throw new Error('Ollama responded with 500');
+      return ANSWERS.session;
+    },
+  });
+
+  await assert.rejects(runMemorizeChat('Elara', getChatCharacters()), /memory call failed.*500/);
+
+  // The run ended there: no third chunk, no scenes, no profiles.
+  assert.equal(tasks(calls).filter((t) => t === 'session').length, 2);
+  assert.ok(!tasks(calls).includes('profiles'));
+  // The first chunk counts as read, the failed one does not.
+  const cutoff = host.chatMetadata[META_KEY].lastExtractCutoff;
+  assert.ok(cutoff > 0 && cutoff < host.chat.length - 1, `cutoff ${cutoff}`);
+  assert.equal(isMemorizeRunning(), false);
+  assert.equal(state.extractionRunning, false);
+});

@@ -104,7 +104,12 @@ import {
 } from './graph-migration.js';
 import { injectProfiles, loadProfiles } from './profiles.js';
 import { setPassTurnType } from './memory-utils.js';
-import { state, chatSwitchGuard, getCurrentCharacterName } from './pipeline-state.js';
+import {
+  state,
+  chatSwitchGuard,
+  getCurrentCharacterName,
+  getCurrentGroup,
+} from './pipeline-state.js';
 import { clearUnifiedSlot, maybeInjectUnified } from './unified-inject.js';
 import { registerSmartMemoryMacros } from './macros.js';
 import { smLog } from './logging.js';
@@ -539,7 +544,7 @@ async function onChatChangedImpl() {
  */
 function updateGroupCharSelector() {
   const context = getContext();
-  const group = context.groups?.find((g) => g.id === context.groupId);
+  const group = getCurrentGroup(context);
   if (!group) {
     smLog('[SmartMemory] updateGroupCharSelector: group not found for groupId', context.groupId);
     return;
@@ -912,13 +917,22 @@ jQuery(async function () {
       name: 'sm-extract',
       callback: async () => {
         setStatusMessage('Extracting memories...');
-        const { status, stored } = await runManualPass();
+        const { status, stored, error } = await runManualPass();
         if (status === 'busy') return 'Extraction already running.';
         if (status === 'no-character') {
           setStatusMessage('');
           return 'No character active.';
         }
         if (status === 'stopped') return 'Extraction stopped: the chat was switched.';
+        if (status === 'failed') {
+          const reason = error?.message ?? 'unknown error';
+          setStatusMessage(`Memory extraction failed (${reason}).`);
+          toastr.error(`Memory extraction failed: ${reason}`, 'Smart Memory', {
+            timeOut: 8000,
+            positionClass: 'toast-bottom-right',
+          });
+          return `Memory extraction failed: ${reason}`;
+        }
         setStatusMessage(
           stored > 0
             ? `Extraction complete: ${stored} item${stored === 1 ? '' : 's'} stored.`

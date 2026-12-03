@@ -16,7 +16,9 @@ import {
   updateSessionUI,
   updateLongTermUI,
   updateEntityPanel,
+  getGroupMembers,
 } from '../ui.js';
+import { getChatCharacters } from '../pipeline-state.js';
 
 const PAYLOAD = '"><img src=x onerror=alert(1)>';
 
@@ -105,4 +107,20 @@ test('a session entity with a hostile id or type is rendered as text', async () 
   const html = builtHtml().join('\n');
   assert.ok(html.includes('sm_entity_row'));
   assert.ok(!html.includes('<img'));
+});
+
+test('group members are found when the selected group id is a number', () => {
+  resetHost();
+  // SillyTavern stores a group's id as a string. The selected id reaches an
+  // extension as a number in some paths, and SillyTavern itself compares the
+  // two loosely.
+  host.characters = [
+    { name: 'Elara', avatar: 'elara.png' },
+    { name: 'Finn', avatar: 'finn.png' },
+  ];
+  host.groups = [{ id: '1733150000000', members: ['elara.png', 'finn.png'] }];
+  host.groupId = 1733150000000;
+
+  assert.deepEqual(getGroupMembers(), ['Elara', 'Finn']);
+  assert.deepEqual(getChatCharacters(), ['Elara', 'Finn']);
 });

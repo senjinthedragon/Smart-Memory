@@ -238,7 +238,9 @@ function describePassCost(before) {
  * @param {boolean} [pass.withProfiles=true] - Regenerate profiles, and canon when an arc resolved.
  * @param {function(string): void} [pass.onStep] - Called with a short description before each step.
  * @param {function(string, number): void} [pass.onConsolidated] - Called when consolidation merged long-term memories.
- * @returns {Promise<{stored: number, completed: boolean}>} Items stored, and whether the pass ran to its end.
+ * @returns {Promise<{stored: number, completed: boolean, failed: Error|null}>} Items stored, whether
+ *   the pass ran to its end, and the error of a session or long-term call that failed. After a failure
+ *   the messages were not read: the caller must not move the extraction position past them.
  */
 export async function runExtractionPass({
   sessionMessages = [],
@@ -261,6 +263,10 @@ export async function runExtractionPass({
   // character. A group has its own arc store and uses the chat's entities.
   const soloCharacter = isGroup ? null : (characters[0] ?? null);
   let stored = 0;
+  // The error of a session or long-term call that failed (model unreachable,
+  // a timeout). The other tiers still run, but the pass has not read its
+  // messages, and whoever keeps the extraction position must leave it.
+  let failed = null;
   const checkpoint = () => {
     if (stopped()) throw CHAT_SWITCHED;
   };
@@ -279,6 +285,7 @@ export async function runExtractionPass({
       );
       const count = await extractSessionMemories(sessionMessages, stopped).catch((err) => {
         console.error('[SmartMemory] Session extraction error:', err);
+        failed ??= err;
         return 0;
       });
       checkpoint();
@@ -323,6 +330,7 @@ export async function runExtractionPass({
       onStep?.(`extracting long-term for ${name}`);
       const count = await extractAndStoreMemories(name, messages, setStatusMessage).catch((err) => {
         console.error('[SmartMemory] Long-term extraction error:', err);
+        failed ??= err;
         return 0;
       });
       checkpoint();
@@ -436,10 +444,10 @@ export async function runExtractionPass({
     updateEntityPanel(panelCharacter, PASS_REFRESH);
     if (refreshInjections) maybeInjectUnified();
     updateTokenDisplay();
-    return { stored, completed: true };
+    return { stored, completed: true, failed };
   } catch (err) {
     if (err !== CHAT_SWITCHED) throw err;
-    return { stored, completed: false };
+    return { stored, completed: false, failed };
   }
 }
 
@@ -448,7 +456,8 @@ export async function runExtractionPass({
  * waiting for the extraction interval. It does what an automatic pass does:
  * the same tiers, the same on/off switches, every member of a group.
  *
- * @returns {Promise<{status: 'done'|'busy'|'no-character'|'stopped', stored: number}>}
+ * @returns {Promise<{status: 'done'|'failed'|'busy'|'no-character'|'stopped', stored: number, error?: Error}>}
+ *   'failed': a memory call failed. `error` says why; the messages will be read again.
  */
 export async function runManualPass() {
   if (state.extractionRunning) return { status: 'busy', stored: 0 };
@@ -462,7 +471,7 @@ export async function runManualPass() {
   const cutoff = stableCutoff(context.chat);
   state.extractionRunning = true;
   try {
-    const { stored, completed } = await runExtractionPass({
+    const { stored, completed, failed } = await runExtractionPass({
       sessionMessages: getStableExtractionWindowWithFallback(context.chat, 40),
       longtermMessages: getStableExtractionWindowWithFallback(
         context.chat,
@@ -476,6 +485,9 @@ export async function runManualPass() {
       linkToScene: true,
     });
     if (!completed) return { status: 'stopped', stored };
+    // The extraction position stays where it was, so the messages are read
+    // again by the next pass.
+    if (failed) return { status: 'failed', stored, error: failed };
 
     // The next automatic pass starts where this one ended and waits a full
     // interval, instead of reading the same messages again a turn later.
@@ -667,7 +679,7 @@ async function extractionStep(turn) {
     // shift while a turn type is set.
     setPassTurnType(classifyTurn(context.chat?.at(-1)?.mes ?? ''));
 
-    const { stored, completed } = await runExtractionPass({
+    const { stored, completed, failed } = await runExtractionPass({
       sessionMessages,
       longtermMessages,
       arcMessages: getStableExtractionWindow(context.chat, ARC_WINDOW_MESSAGES),
@@ -696,6 +708,14 @@ async function extractionStep(turn) {
     const passCost = describePassCost(passStart);
     smLog(`[SmartMemory] ${label} extraction finished: ${passCost || 'no model calls'}.`);
     const forWhom = soloName ? ` for ${soloName}` : '';
+    if (failed) {
+      // A memory call did not get an answer. Saying so beats an empty status
+      // line: a model that is not running would otherwise look like a chat
+      // with nothing worth remembering. The position is left where it was,
+      // so the next pass reads these messages again.
+      setStatusMessage(`Memory extraction failed (${failed.message}). It will be tried again.`);
+      return;
+    }
     setStatusMessage(
       stored > 0
         ? `${stored} item${stored === 1 ? '' : 's'} stored${forWhom}${passCost ? ` (${passCost})` : ''}.`
