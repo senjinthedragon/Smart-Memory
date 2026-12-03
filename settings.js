@@ -2488,19 +2488,23 @@ export function bindSettingsUI(ctrl) {
     $btn.prop('disabled', true);
     $result.text('Testing...');
     try {
-      const map = await getEmbeddingBatch(['smart memory test']);
+      // Fresh: a vector cached by an earlier test would report "Connected"
+      // with the server stopped or the model renamed.
+      const map = await getEmbeddingBatch(['smart memory test'], { fresh: true });
       if (map.size > 0) {
         $result.html('<span style="color: var(--green, #5a8)">Connected</span>');
         clearEmbeddingFailed();
         updateEmbeddingNotice();
       } else {
+        // getEmbeddingBatch reports an unreachable server and a wrong model
+        // name the same way: with nothing.
         $result.html(
-          '<span style="color: var(--warning, #ca6)">No response - check URL and model name</span>',
+          '<span style="color: var(--warning, #ca6)">No response - check that the embedding server is running, and the URL and model name</span>',
         );
       }
     } catch {
       $result.html(
-        '<span style="color: var(--warning, #ca6)">Connection failed - is Ollama running?</span>',
+        '<span style="color: var(--warning, #ca6)">Connection failed - check the embedding server and URL</span>',
       );
     } finally {
       $btn.prop('disabled', false);

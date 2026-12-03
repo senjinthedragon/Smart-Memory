@@ -266,6 +266,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chat file, so an imported chat file could carry markup that ran when the
   panel was drawn. Every stored value is now escaped. A stored importance
   outside 1 to 3 no longer stops the whole memory list from being drawn.
+- **The embedding Test button could say "Connected" with nothing connected.**
+  It embedded a fixed text, and after one success the answer came from the
+  cache: server stopped, URL wrong, model renamed, still "Connected". The
+  test now always asks the server. Its failure message no longer assumes
+  Ollama.
+- **Changing the embedding model mixed two models' vectors.** Vectors already
+  cached from the old model were compared with new ones from the new model
+  until the next chat switch. With different vector sizes that silently
+  switched semantic deduplication off; with equal sizes the scores meant
+  nothing. The cache is now emptied when the embedding source, URL or model
+  changes.
 
 ### Changed
 

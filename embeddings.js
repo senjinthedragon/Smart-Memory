@@ -55,6 +55,12 @@ import { cosineSimilarity, jaccardSimilarity, hasStateChangeMarker } from './sim
 // session avoids redundant API calls during catch-up mode. Cleared on chat change.
 const embeddingCache = new Map();
 
+// Which source, server and model the cached vectors came from. Vectors of
+// two models cannot be compared: with different lengths every similarity is
+// 0 and deduplication stops matching, with equal lengths the scores are
+// noise. The cache is emptied when any of the three changes.
+let embeddingCacheOrigin = '';
+
 // Tracks whether the user has already been warned about an embedding failure
 // this session so we don't spam a toastr on every extraction pass.
 let embeddingWarnedThisSession = false;
@@ -65,9 +71,12 @@ let embeddingWarnedThisSession = false;
  * normalized text to vector. Any text that fails (bad response, network
  * error) will be absent from the returned Map - callers fall back to Jaccard.
  * @param {string[]} texts
+ * @param {object} [options]
+ * @param {boolean} [options.fresh=false] - Ask the server even for texts that are cached. For the
+ *   connection test, which would otherwise report success from the cache with the server down.
  * @returns {Promise<Map<string, number[]>>}
  */
-export async function getEmbeddingBatch(texts) {
+export async function getEmbeddingBatch(texts, { fresh = false } = {}) {
   const settings = extension_settings[MODULE_NAME];
   const result = new Map();
 
@@ -76,10 +85,20 @@ export async function getEmbeddingBatch(texts) {
   const normalized = texts.map((t) => String(t || '').trim()).filter(Boolean);
   if (normalized.length === 0) return result;
 
+  const origin = [
+    settings.embedding_source ?? 'ollama',
+    settings.embedding_url ?? '',
+    settings.embedding_model ?? '',
+  ].join('|');
+  if (origin !== embeddingCacheOrigin) {
+    embeddingCache.clear();
+    embeddingCacheOrigin = origin;
+  }
+
   // Populate from cache first - only fetch what is missing.
   const uncached = [];
   for (const text of normalized) {
-    if (embeddingCache.has(text)) {
+    if (!fresh && embeddingCache.has(text)) {
       result.set(text, embeddingCache.get(text));
     } else {
       uncached.push(text);
