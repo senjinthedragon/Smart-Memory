@@ -22,6 +22,8 @@
  *
  * prioritizeMemories        - sorts memories by durability/importance/keyword-recurrence/recency
  * trimByPriority            - trims a memory array to a cap, keeping durable/high-importance/newer entries
+ * selectProtectedMemories   - the best memory of each named type, which a budget trim never drops
+ * selectWithinBudget        - picks what fits a token budget from a ranked list: variety across types first, then the rest
  * reconcileTypeEntries      - merges promoted consolidation entries into a base, replacing overlapping originals
  * sortByTimeline            - sorts memories by timestamp (oldest to newest) for timeline-friendly injection
  * extractTurnEntityMentions - lightweight regex extraction of proper-noun candidates from last messages
@@ -317,6 +319,62 @@ export function selectProtectedMemories(memories, requiredTypes) {
     }
   }
   return selected;
+}
+
+/**
+ * Chooses which memories go into the prompt when not all of them fit.
+ *
+ * `ranked` is the whole list, best first. It is walked twice:
+ *
+ * 1. Variety. An entry is taken while its type has fewer than `perTypeCap`
+ *    entries and it still fits. A flood of one type (many preferences about
+ *    the same thing) cannot crowd the other types out this way.
+ * 2. Fill. What is left of the budget goes to the next-best entries of any
+ *    type. An entry that is too long is passed over and a shorter one
+ *    further down may still get in.
+ *
+ * Protected entries are always taken, whatever the budget, and a list that
+ * is not empty never comes back empty: a budget too small for anything
+ * still gets the best entry.
+ *
+ * The cap used to be applied after the budget trim. That removed entries
+ * without putting anything in their place, so at a 500-token budget at most
+ * three per type were injected however much room was left.
+ *
+ * @param {Array<{type: string, content: string}>} ranked - All candidates, best first.
+ * @param {Object} options
+ * @param {number} options.budget - Token budget for the list.
+ * @param {number} options.perTypeCap - Entries per type the variety pass takes.
+ * @param {Iterable<Object>} [options.protectedEntries] - Entries to take regardless (see selectProtectedMemories).
+ * @param {function(Array): number} options.cost - Token count of a list in the form it is injected in.
+ * @returns {Array} The chosen entries, in the order of `ranked`.
+ */
+export function selectWithinBudget(ranked, { budget, perTypeCap, protectedEntries = [], cost }) {
+  if (ranked.length === 0) return [];
+  const candidates = new Set(ranked);
+  const chosen = new Set();
+  const perType = new Map();
+  const take = (m) => {
+    chosen.add(m);
+    perType.set(m.type, (perType.get(m.type) ?? 0) + 1);
+  };
+  const inOrder = () => ranked.filter((m) => chosen.has(m));
+  const fits = (m) => {
+    chosen.add(m);
+    const ok = cost(inOrder()) <= budget;
+    chosen.delete(m);
+    return ok;
+  };
+
+  for (const m of protectedEntries) if (candidates.has(m)) take(m);
+  for (const m of ranked) {
+    if (!chosen.has(m) && (perType.get(m.type) ?? 0) < perTypeCap && fits(m)) take(m);
+  }
+  for (const m of ranked) {
+    if (!chosen.has(m) && fits(m)) take(m);
+  }
+  if (chosen.size === 0) take(ranked[0]);
+  return inOrder();
 }
 
 /**

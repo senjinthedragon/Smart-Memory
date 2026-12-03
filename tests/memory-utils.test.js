@@ -12,6 +12,7 @@ import {
   prioritizeMemories,
   reconcileTypeEntries,
   selectProtectedMemories,
+  selectWithinBudget,
   removeMemoryAt,
   setPassTurnType,
   sourceRange,
@@ -663,4 +664,65 @@ test('keywords and trigger candidates exist for text that is not English', () =>
   ]);
   // An accented word stays one word.
   assert.ok(keywordSet('She owns the café near the harbour.').has('café'));
+});
+
+// ---- What fits the budget ------------------------------------------------------
+
+/** One entry costs one token, so a budget is a number of entries. */
+const perEntry = (list) => list.length;
+const entry = (type, name) => ({ type, content: name });
+const names = (list) => list.map((m) => m.content);
+
+test('selectWithinBudget: everything that fits is kept, in ranked order', () => {
+  const ranked = [entry('fact', 'f1'), entry('event', 'e1'), entry('fact', 'f2')];
+  const chosen = selectWithinBudget(ranked, { budget: 5, perTypeCap: 2, cost: perEntry });
+  assert.deepEqual(names(chosen), ['f1', 'e1', 'f2']);
+});
+
+test('selectWithinBudget: a few of every type come before more of one type', () => {
+  const ranked = [
+    entry('preference', 'p1'),
+    entry('preference', 'p2'),
+    entry('preference', 'p3'),
+    entry('preference', 'p4'),
+    entry('fact', 'f1'),
+    entry('relationship', 'r1'),
+    entry('event', 'e1'),
+  ];
+  const chosen = selectWithinBudget(ranked, { budget: 5, perTypeCap: 2, cost: perEntry });
+  assert.deepEqual(names(chosen), ['p1', 'p2', 'f1', 'r1', 'e1']);
+});
+
+test('selectWithinBudget: room that is left is filled, whatever the type', () => {
+  // Applied after the budget trim, the cap left this list at two entries
+  // with room for five.
+  const ranked = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6'].map((name) => entry('fact', name));
+  const chosen = selectWithinBudget(ranked, { budget: 5, perTypeCap: 2, cost: perEntry });
+  assert.deepEqual(names(chosen), ['f1', 'f2', 'f3', 'f4', 'f5']);
+});
+
+test('selectWithinBudget: an entry that is too long is passed over for a shorter one', () => {
+  const ranked = [entry('fact', 'short'), entry('fact', 'x'.repeat(40)), entry('event', 'tiny')];
+  const byLength = (list) => list.reduce((sum, m) => sum + m.content.length, 0);
+  const chosen = selectWithinBudget(ranked, { budget: 12, perTypeCap: 2, cost: byLength });
+  assert.deepEqual(names(chosen), ['short', 'tiny']);
+});
+
+test('selectWithinBudget: protected entries stay, and a budget too small still gets the best entry', () => {
+  const ranked = [entry('fact', 'f1'), entry('fact', 'f2'), entry('relationship', 'r1')];
+  const kept = selectWithinBudget(ranked, {
+    budget: 1,
+    perTypeCap: 2,
+    protectedEntries: [ranked[0], ranked[2]],
+    cost: perEntry,
+  });
+  assert.deepEqual(
+    names(kept),
+    ['f1', 'r1'],
+    'protected entries are not weighed against the budget',
+  );
+
+  const one = selectWithinBudget(ranked, { budget: 0, perTypeCap: 2, cost: perEntry });
+  assert.deepEqual(names(one), ['f1']);
+  assert.deepEqual(selectWithinBudget([], { budget: 5, perTypeCap: 2, cost: perEntry }), []);
 });

@@ -836,3 +836,56 @@ test('every model call is recorded with its task label', async () => {
   assert.equal(log.at(-1).task, 'session');
   assert.equal(typeof log.at(-1).ms, 'number');
 });
+
+// ---- What is injected ---------------------------------------------------------
+
+/** A stored long-term memory, complete enough for the injector. */
+const stored = (id, type, content) => ({
+  id,
+  type,
+  content,
+  ts: 1,
+  importance: 2,
+  expiration: 'permanent',
+});
+
+test('long-term injection uses the room its budget gives, also for many memories of one type', async () => {
+  // Eight short facts are far below 500 tokens. The per-type cap of three
+  // used to be applied after the budget trim and left five of them out.
+  setup();
+  saveCharacterMemories(
+    'Elara',
+    Array.from({ length: 8 }, (_, i) =>
+      stored(`f${i}`, 'fact', `Fact number ${i} about the forge.`),
+    ),
+  );
+
+  await injectMemories('Elara');
+
+  const prompt = host.prompts[PROMPT_KEY_LONG].value;
+  for (let i = 0; i < 8; i++)
+    assert.ok(prompt.includes(`Fact number ${i} `), `fact ${i} is injected`);
+});
+
+test('long-term injection on a tight budget keeps a few of every type before more of one', async () => {
+  // Room for about six entries: twelve preferences must not push the one
+  // fact, relationship and event out.
+  setup({ longterm_inject_budget: 60 });
+  saveCharacterMemories('Elara', [
+    ...Array.from({ length: 12 }, (_, i) =>
+      stored(`p${i}`, 'preference', `Likes slow scenes, variant number ${i}.`),
+    ),
+    stored('f', 'fact', 'Elara owns the forge by the harbour.'),
+    stored('r', 'relationship', 'Elara trusts the user with the ledger.'),
+    stored('e', 'event', 'The guild fined Elara forty silver.'),
+  ]);
+
+  await injectMemories('Elara');
+
+  const prompt = host.prompts[PROMPT_KEY_LONG].value;
+  assert.ok(prompt.includes('owns the forge'));
+  assert.ok(prompt.includes('trusts the user'));
+  assert.ok(prompt.includes('fined Elara'));
+  const preferences = (prompt.match(/variant number/g) ?? []).length;
+  assert.ok(preferences >= 2 && preferences < 12, `some preferences, not all (${preferences})`);
+});

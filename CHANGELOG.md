@@ -617,6 +617,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Long-term injection uses the room its budget gives.** The limit on
+  memories per type (`max(2, budget / 150)`) was applied after the budget
+  trim: it removed entries and put nothing in their place, so at the
+  default budget of 500 tokens at most three memories per type reached the
+  prompt however short they were, and on a tight budget a run of one type
+  could still push the others out before the limit was looked at. The
+  choice is now made in two rounds (`selectWithinBudget`): a few of the
+  best of every type first, then the rest of the budget for the next-best
+  memories of any type. An entry too long for the room that is left is
+  passed over for a shorter one. The prompt gets more memories for the
+  same budget; no setting changes.
 - **README reorganised for people who use the extension, not build it.**
   New at the top: what "final feature release" means, and a short guide to
   the page. "What It Does" opens with a table of the kinds of memory and

@@ -95,6 +95,7 @@ import {
   hybridPrioritize,
   extractTurnEntityMentions,
   selectProtectedMemories,
+  selectWithinBudget,
   sortByTimeline,
   keywordSet,
   snapshotForUserEdits,
@@ -780,39 +781,18 @@ export async function injectMemories(characterName, updateTelemetry = false) {
   } else {
     trimmed = prioritizeMemories(memories);
   }
-  // Use the injection format for budget estimation so the check matches what is actually injected.
-  while (
-    trimmed.length > 1 &&
-    estimateTokens(trimmed.map((m) => `- ${m.content}`).join('\n')) > budget
-  ) {
-    let idx = -1;
-    for (let i = trimmed.length - 1; i >= 0; i--) {
-      if (!protectedSet.has(trimmed[i])) {
-        idx = i;
-        break;
-      }
-    }
-    if (idx >= 0) {
-      trimmed.splice(idx, 1);
-    } else {
-      break;
-    }
-  }
-
-  // Diversity floor: cap entries per type so a flood of near-duplicate
-  // variants of one type (e.g. many preference entries about the same topic)
-  // cannot crowd out other types entirely. Cap is proportional to budget so
-  // larger budgets allow more entries per type without being too restrictive.
-  // Formula: max(2, floor(budget / 150)) gives 2 at 200 tokens, 3 at 500, 6 at 900.
-  const perTypeCap = Math.max(2, Math.floor(budget / 150));
-  const typeCount = new Map();
-  const diversified = trimmed.filter((m) => {
-    const count = typeCount.get(m.type) ?? 0;
-    if (count >= perTypeCap) return false;
-    typeCount.set(m.type, count + 1);
-    return true;
+  // What fits the budget: first a few of every type, so that a flood of
+  // near-duplicates of one type (many preference entries about the same
+  // topic) cannot crowd out the others, then whatever else there is room
+  // for. The first pass takes more per type as the budget grows:
+  // max(2, floor(budget / 150)) is 2 at 200 tokens, 3 at 500, 6 at 900.
+  trimmed = selectWithinBudget(trimmed, {
+    budget,
+    perTypeCap: Math.max(2, Math.floor(budget / 150)),
+    protectedEntries: protectedSet,
+    // The injection format, so the check matches what is actually injected.
+    cost: (list) => estimateTokens(list.map((m) => `- ${m.content}`).join('\n')),
   });
-  trimmed.splice(0, trimmed.length, ...diversified);
 
   // Only update retrieval telemetry when called from a real AI response turn.
   // Skipping on chat load, settings changes etc. prevents the signal from

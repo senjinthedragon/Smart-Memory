@@ -803,6 +803,8 @@ If you change ST's vector storage depth, set session memory one higher so it sti
 
 When memories would exceed the token budget, Smart Memory scores each entry across several dimensions and trims the lowest-scoring ones first: how permanent the memory is, how important it was rated at extraction time, how recently it was recalled, how many times it has been used, and how confident the system is that it is still true. Relationship and fact entries for long-term memory, and development and scene entries for session memory, are held onto more aggressively since these tend to matter most for story continuity.
 
+For long-term memory the choice is made in two rounds. First a few of the best memories of every type are taken, so that a pile of similar preferences cannot push out the one fact or relationship that matters. Then whatever room is left in the budget is filled with the next-best memories of any type.
+
 ### How Supersession Works
 
 Supersession detection runs in two passes. First, a quick pattern check looks for state-change language in the new memory - phrases like "no longer", "became", "healed", "left the", "was captured", and many others cover the most common ways a fact changes in natural language. Second, when two memories score as clearly being about the same topic but no pattern phrase was found (because the phrasing was unusual - "confiscated", "hijacked", etc.), Smart Memory asks the AI directly: is the new memory the same fact again, does it update or replace the old one, or are both true at the same time? One short question, one word answer. A memory that only repeats a stored one is not stored again. Extra model calls only happen when a suspicious pair is found - quiet passes cost nothing extra.
