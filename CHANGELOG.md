@@ -337,6 +337,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The model test ignored the configured response lengths.** It used fixed
   lengths, two of them shorter than the real defaults (session and state
   ledger), so a model was judged under a tighter limit than it runs with.
+- **A state card field could not be emptied.** Clearing a field in the state
+  card editor and saving left the old value in place; only "Clear card"
+  removed anything. Saving now stores the card as it is in the editor, and a
+  card with every field empty is removed.
+- **State card editor: Cancel kept the abandoned edit.** The fields still
+  held what you had typed the next time the editor was opened, and the
+  button kept showing the close icon.
+- **A manually added memory could get the wrong type.** Pressing Add with an
+  empty text box and then choosing another type saved the memory with the
+  type that was showing at the first press.
+- **Group chat token rows left out canon.** The per-character rows always
+  counted canon as 0 tokens.
+- **Continuity badge disappeared early.** A conflict shown within four
+  seconds of a clean result was hidden by the clean result's timer.
+- **Canon status showed an unrelated number.** "Sourced from N arc summaries"
+  counted the summaries of whichever chat was open, while canon belongs to
+  the character. The line now shows when the canon was generated.
+- **Memory search dialog and Escape.** Closing the search results with
+  Escape could leave the closed dialog on screen, and the key also reached
+  SillyTavern.
+- **State card merge dialog was unreadable.** Its text had the same colour
+  as its background in every theme.
+- Delete buttons on relationship and perspective entries are red like the
+  other delete buttons, and the resolve and remove buttons on story arcs
+  are the same size as their neighbours.
 
 ### Changed
 

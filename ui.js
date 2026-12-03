@@ -96,7 +96,6 @@ import {
   promoteArc,
   demoteArc,
   reopenArc,
-  loadArcSummaries,
   loadPersistentArcs,
   savePersistentArcs,
   loadGroupPersistentArcs,
@@ -122,7 +121,7 @@ import {
 } from './epistemic.js';
 import {
   getStateCard,
-  setStateCard,
+  replaceStateCard,
   deleteStateCard,
   isStateLedgerEnabled,
   injectStateLedger,
@@ -154,6 +153,9 @@ function getSelectedCharacterName() {
   }
   return getCurrentCharacterName();
 }
+
+// Timer that hides the continuity badge after a clean result.
+let continuityBadgeTimer = null;
 
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -290,7 +292,7 @@ export function estimateCharPersonalTokens(charName) {
     memories.length > 0 ? estimateTokens(memories.map((m) => `- ${m.content}`).join('\n')) : 0;
 
   const canon = loadCanon(charName);
-  const canonTokens = canon ? estimateTokens(canon) : 0;
+  const canonTokens = canon?.text ? estimateTokens(canon.text) : 0;
 
   const profiles = loadProfiles(charName);
   const profileTokens = profiles
@@ -467,6 +469,9 @@ export function setStatusMessage(msg) {
 export function setContinuityBadge(count) {
   const $badge = $('#sm_continuity_badge');
   $badge.removeClass('sm_continuity_badge_clean sm_continuity_badge_warn');
+  // A "clean" badge hides itself after a moment. Whatever is shown next must
+  // not be hidden by that timer.
+  clearTimeout(continuityBadgeTimer);
   if (count === null) {
     $badge.hide();
     return;
@@ -474,7 +479,7 @@ export function setContinuityBadge(count) {
   if (count === 0) {
     $badge.addClass('sm_continuity_badge_clean').text('clean').show();
     // Positive state is transient - hide after 4 s so it doesn't linger.
-    setTimeout(() => $badge.hide(), 4000);
+    continuityBadgeTimer = setTimeout(() => $badge.hide(), 4000);
   } else {
     $badge
       .addClass('sm_continuity_badge_warn')
@@ -607,6 +612,19 @@ export function showSearchResults(query, results) {
   $(dialog).on('click', (e) => {
     if (e.target === dialog) dismiss();
   });
+  // Escape closes a dialog natively but leaves it in the page, and the
+  // stylesheet keeps this one displayed. The key is also kept from
+  // SillyTavern, which would close the Extensions drawer or stop a reply.
+  dialog.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    dismiss();
+  });
+  dialog.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    dismiss();
+  });
   $footer.append($dismiss);
   card.append($footer);
   $(dialog).append(card);
@@ -669,10 +687,11 @@ export function updateCanonUI(characterName) {
   const canon = characterName ? loadCanon(characterName) : null;
   $('#sm_canon_display').val(canon?.text || '');
   if (canon) {
-    const arcCount = loadArcSummaries().length;
-    $('#sm_canon_status').text(
-      `Canon: ${estimateTokens(canon.text)} tokens, sourced from ${arcCount} arc summar${arcCount === 1 ? 'y' : 'ies'}.`,
-    );
+    // Canon belongs to the character and is kept without a record of what it
+    // was built from. The arc summaries of the chat that happens to be open
+    // say nothing about it, so no source count is shown.
+    const when = canon.ts ? `, generated ${new Date(canon.ts).toLocaleDateString()}` : '';
+    $('#sm_canon_status').text(`Canon: ${estimateTokens(canon.text)} tokens${when}.`);
   } else {
     $('#sm_canon_status').text('');
   }
@@ -755,7 +774,9 @@ export function updateRelationshipHistoryUI(characterName) {
  * Chromium/Electron because the select's own background bleeds into the
  * open dropdown, overriding option colors inconsistently.
  *
- * The returned element exposes its current value via $(el).data('value').
+ * The returned element exposes its current value via $(el).attr('data-value').
+ * Not .data('value'): jQuery reads a data attribute once and then answers from
+ * its own copy, so a later pick would go unnoticed.
  * Clicking outside any open picker collapses it - register the document
  * handler once at init via initTypePickers().
  *
@@ -784,7 +805,7 @@ export function buildTypePicker(types) {
   });
 
   $list.on('click', '.sm-type-option', function () {
-    const val = $(this).data('value');
+    const val = $(this).attr('data-value');
     $picker.attr('data-value', val).removeClass('open');
     $current.attr('data-value', val).text(val);
   });
@@ -994,7 +1015,7 @@ export function updateSessionUI() {
   $list.after($addForm);
 
   $addForm.find('.sm_add_memory_btn').on('click', async () => {
-    const type = $addForm.find('.sm-type-picker').data('value');
+    const type = $addForm.find('.sm-type-picker').attr('data-value');
     const content = $addForm.find('.sm_add_memory_input').val().trim();
     if (!content) return;
     const memories = loadSessionMemories();
@@ -1509,9 +1530,9 @@ export function updateEntityPanel(characterName) {
         const $field = $('<div class="sm_state_card_field">');
         const label = f.replace(/_/g, ' ');
         const currentVal = existingCard?.[f] ?? '';
-        const safeId = `sm_sc_${entity.id}_${f}`;
-        $field.append(`<label for="${safeId}">${label}</label>`);
-        const $inp = $(`<input type="text" id="${safeId}" class="text_pole" value="">`);
+        const inputId = `sm_sc_${entity.id}_${f}`;
+        const $inp = $('<input type="text" class="text_pole">').attr('id', inputId);
+        $field.append($('<label>').attr('for', inputId).text(label));
         $inp.val(currentVal);
         $field.append($inp);
         $inputs[f] = $inp;
@@ -1528,26 +1549,31 @@ export function updateEntityPanel(characterName) {
       $editor.append($actions);
       $section.append($editor);
 
-      $editBtn.on('click', (e) => {
-        e.stopPropagation();
-        const opening = !$editor.is(':visible');
-        $editor.toggle(opening);
+      // Opens or closes the editor. Closing without saving puts the stored
+      // values back, so the next opening does not show an abandoned edit.
+      const showEditor = (open) => {
+        $editor.toggle(open);
         const $icon = $editBtn.find('i');
-        if (opening) {
+        if (open) {
           $icon.removeClass('fa-pen fa-plus').addClass('fa-times');
         } else {
           $icon.removeClass('fa-times').addClass(existingCard ? 'fa-pen' : 'fa-plus');
+          for (const f of fields) $inputs[f].val(existingCard?.[f] ?? '');
         }
+      };
+
+      $editBtn.on('click', (e) => {
+        e.stopPropagation();
+        showEditor(!$editor.is(':visible'));
       });
 
       $saveBtn.on('click', async (e) => {
         e.stopPropagation();
+        // Every field goes along, the empty ones too: emptying a field and
+        // saving removes it from the card.
         const newFields = {};
-        for (const f of fields) {
-          const v = ($inputs[f].val() ?? '').trim();
-          if (v) newFields[f] = v;
-        }
-        await setStateCard(entity.name, entity.type, newFields);
+        for (const f of fields) newFields[f] = String($inputs[f].val() ?? '');
+        await replaceStateCard(entity.name, entity.type, newFields);
         injectStateLedger();
         updateEntityPanel(characterName);
         updateTokenDisplay();
@@ -1555,7 +1581,7 @@ export function updateEntityPanel(characterName) {
 
       $cancelBtn.on('click', (e) => {
         e.stopPropagation();
-        $editor.hide();
+        showEditor(false);
       });
 
       $clearBtn.on('click', async (e) => {
@@ -1828,7 +1854,7 @@ export function renderMemoriesList(memories, characterName) {
   $list.after($addForm);
 
   $addForm.find('.sm_add_memory_btn').on('click', () => {
-    const type = $addForm.find('.sm-type-picker').data('value');
+    const type = $addForm.find('.sm-type-picker').attr('data-value');
     const content = $addForm.find('.sm_add_memory_input').val().trim();
     if (!content) return;
     const memories = loadCharacterMemories(characterName);

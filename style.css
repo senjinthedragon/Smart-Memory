@@ -456,10 +456,13 @@
 #smart_memory_settings .sm_edit_memory,
 #smart_memory_settings .sm_edit_session_memory,
 #smart_memory_settings .sm_edit_arc,
+#smart_memory_settings .sm_resolve_arc,
 #smart_memory_settings .sm_jump_source,
 #smart_memory_settings .sm_delete_memory,
 #smart_memory_settings .sm_delete_session_memory,
-#smart_memory_settings .sm_delete_arc {
+#smart_memory_settings .sm_memory_delete,
+#smart_memory_settings .sm_delete_arc,
+#smart_memory_settings .sm_remove_resolved_arc {
   flex-shrink: 0;
   padding: 2px 6px;
   opacity: 0.6;
@@ -469,26 +472,32 @@
 #smart_memory_settings .sm_edit_memory,
 #smart_memory_settings .sm_edit_session_memory,
 #smart_memory_settings .sm_edit_arc,
+#smart_memory_settings .sm_resolve_arc,
 #smart_memory_settings .sm_jump_source {
   color: inherit;
 }
 
 #smart_memory_settings .sm_delete_memory,
 #smart_memory_settings .sm_delete_session_memory,
-#smart_memory_settings .sm_delete_arc {
+#smart_memory_settings .sm_memory_delete,
+#smart_memory_settings .sm_delete_arc,
+#smart_memory_settings .sm_remove_resolved_arc {
   color: #c06060;
 }
 
 #smart_memory_settings .sm_edit_memory:hover,
 #smart_memory_settings .sm_edit_session_memory:hover,
 #smart_memory_settings .sm_edit_arc:hover,
+#smart_memory_settings .sm_resolve_arc:hover,
 #smart_memory_settings .sm_jump_source:hover {
   opacity: 1;
 }
 
 #smart_memory_settings .sm_delete_memory:hover,
 #smart_memory_settings .sm_delete_session_memory:hover,
-#smart_memory_settings .sm_delete_arc:hover {
+#smart_memory_settings .sm_memory_delete:hover,
+#smart_memory_settings .sm_delete_arc:hover,
+#smart_memory_settings .sm_remove_resolved_arc:hover {
   color: #e07070;
   opacity: 1;
 }
@@ -1897,7 +1906,10 @@ body.sm-read-only .mes_edit_delete {
 }
 
 .sm_state_merge_modal_inner {
-  background: var(--SmartThemeBodyColor, #1a1a1a);
+  /* The theme's panel colour. --SmartThemeBodyColor is the text colour: as a
+     background it made the dialog's text invisible. */
+  background: var(--SmartThemeBlurTintColor, #1a1a1a);
+  color: var(--SmartThemeBodyColor, #dcdcd2);
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
   padding: 20px 24px;

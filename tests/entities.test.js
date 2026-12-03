@@ -18,7 +18,7 @@ import {
 } from '../graph-migration.js';
 import { loadCharacterMemories, saveCharacterMemories } from '../longterm.js';
 import { loadSessionMemories, saveSessionMemories } from '../session.js';
-import { getStateCard, setStateCard } from '../state-ledger.js';
+import { getStateCard, replaceStateCard } from '../state-ledger.js';
 import { listEntities, retypeEntity, deleteEntity, mergeEntities } from '../entities.js';
 
 const entity = (id, name, type, memoryIds, lastSeen = 1) => ({
@@ -70,7 +70,7 @@ test('an entity stored in both registries is one row with the memories of both',
 
 test('retyping changes the entity in both registries and takes its state card along', async () => {
   await setup();
-  await setStateCard('Mira', 'object', { location: 'the forge' });
+  await replaceStateCard('Mira', 'object', { location: 'the forge' });
 
   await retypeEntity('Elara', row('Mira', 'object'), 'character');
 
@@ -87,7 +87,7 @@ test('retyping changes the entity in both registries and takes its state card al
 
 test('retyping to a type that cannot have a state card drops the card', async () => {
   await setup();
-  await setStateCard('Mira', 'object', { location: 'the forge' });
+  await replaceStateCard('Mira', 'object', { location: 'the forge' });
 
   await retypeEntity('Elara', row('Mira', 'object'), 'concept');
 
@@ -97,7 +97,7 @@ test('retyping to a type that cannot have a state card drops the card', async ()
 
 test('deleting removes the entity from both registries and it does not come back', async () => {
   await setup();
-  await setStateCard('Mira', 'object', { location: 'the forge' });
+  await replaceStateCard('Mira', 'object', { location: 'the forge' });
 
   await deleteEntity('Elara', row('Mira', 'object'));
 
@@ -149,16 +149,16 @@ test('merging into an entity the registry does not hold renames the source there
 
 test('merging keeps one state card: the target card unless the source card is chosen', async () => {
   await setup();
-  await setStateCard('Mira', 'object', { location: 'the forge', condition: 'worn' });
-  await setStateCard('Port Varen', 'place', { hazards: 'fog' });
+  await replaceStateCard('Mira', 'object', { location: 'the forge', condition: 'worn' });
+  await replaceStateCard('Port Varen', 'place', { hazards: 'fog' });
 
   await mergeEntities('Elara', row('Mira', 'object'), row('Port Varen', 'place'));
   assert.deepEqual(getStateCard('Port Varen', 'place'), { hazards: 'fog' });
   assert.equal(getStateCard('Mira', 'object'), null);
 
   await setup();
-  await setStateCard('Mira', 'object', { location: 'the forge', condition: 'worn' });
-  await setStateCard('Port Varen', 'place', { hazards: 'fog' });
+  await replaceStateCard('Mira', 'object', { location: 'the forge', condition: 'worn' });
+  await replaceStateCard('Port Varen', 'place', { hazards: 'fog' });
 
   await mergeEntities('Elara', row('Mira', 'object'), row('Port Varen', 'place'), 'source');
   // The chosen card replaces the other. The two are not mixed.
@@ -170,13 +170,13 @@ test('merging keeps one state card: the target card unless the source card is ch
 
 test('merging moves the only state card to the target, or drops it if the target cannot have one', async () => {
   await setup();
-  await setStateCard('Mira', 'object', { location: 'the forge' });
+  await replaceStateCard('Mira', 'object', { location: 'the forge' });
 
   await mergeEntities('Elara', row('Mira', 'object'), row('Port Varen', 'place'));
   assert.deepEqual(getStateCard('Port Varen', 'place'), { location: 'the forge' });
 
   await setup();
-  await setStateCard('Mira', 'object', { location: 'the forge' });
+  await replaceStateCard('Mira', 'object', { location: 'the forge' });
   await retypeEntity('Elara', row('Port Varen', 'place'), 'concept');
 
   await mergeEntities('Elara', row('Mira', 'object'), row('Port Varen', 'concept'));

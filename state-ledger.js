@@ -29,7 +29,7 @@
  * loadStateLedger             - returns the full ledger map from chatMetadata
  * saveStateLedger             - persists the ledger to chatMetadata
  * getStateCard                - returns the fields object for a given entity, or null
- * setStateCard                - upserts a state card into the ledger
+ * replaceStateCard            - makes a state card exactly the given fields (none left: removes it)
  * deleteStateCard             - removes a state card entry
  * migrateStateLedgerKey       - migrates a state card to a new key after a type change
  * clearStateLedger            - empties the entire ledger
@@ -139,18 +139,33 @@ export function getStateCard(name, type) {
 }
 
 /**
- * Upserts a state card into the ledger. Merges fields on top of any existing
- * card rather than replacing it - sparse update semantics.
+ * Makes an entity's state card exactly the given fields. A field that is
+ * empty or missing is not on the card afterwards, and a card with no fields
+ * left is removed.
+ *
+ * This is what an edit by hand means: clearing a field and saving has to
+ * clear it. The extraction pass writes the ledger itself and adds to what is
+ * there, because the model only reports what changed.
  *
  * @param {string} name
  * @param {string} type
- * @param {Object} fields - Partial or full field object for this entity type.
+ * @param {Object} fields - The complete card.
  * @returns {Promise<void>}
  */
-export async function setStateCard(name, type, fields) {
+export async function replaceStateCard(name, type, fields) {
   const ledger = loadStateLedger();
   const key = ledgerKey(name, type);
-  ledger[key] = { ...(ledger[key] ?? {}), ...fields };
+  const card = {};
+  for (const [field, value] of Object.entries(fields ?? {})) {
+    const text = typeof value === 'string' ? value.trim() : value;
+    if (text !== '' && text !== null && text !== undefined) card[field] = text;
+  }
+  if (Object.keys(card).length === 0) {
+    if (!(key in ledger)) return;
+    delete ledger[key];
+  } else {
+    ledger[key] = card;
+  }
   await saveStateLedger(ledger);
 }
 

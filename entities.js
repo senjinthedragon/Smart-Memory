@@ -48,7 +48,7 @@ import { loadSessionMemories, saveSessionMemories } from './session.js';
 import {
   STATE_CARD_TYPES,
   getStateCard,
-  setStateCard,
+  replaceStateCard,
   deleteStateCard,
   migrateStateLedgerKey,
   injectStateLedger,
@@ -225,10 +225,7 @@ export async function mergeEntities(characterName, source, target, keepCard = 't
   if (!STATE_CARD_TYPES.has(targetType)) {
     if (targetCard) await deleteStateCard(target.name, targetType);
   } else if (survivor && survivor !== targetCard) {
-    // setStateCard adds fields to a card that exists. The survivor replaces
-    // the target's card, so that one goes first.
-    if (targetCard) await deleteStateCard(target.name, targetType);
-    await setStateCard(target.name, targetType, survivor);
+    await replaceStateCard(target.name, targetType, survivor);
   }
   injectStateLedger();
 }
