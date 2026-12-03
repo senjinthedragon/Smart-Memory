@@ -577,6 +577,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   object. The token budget code (total budget slider, auto-tune,
   re-injecting after a budget change) moved out of `settings.js` into
   `budgets.js`. Nothing changes for users.
+- **The settings themselves are separate from the settings panel.** The
+  defaults, the loading and the migrations of stored settings moved out of
+  `settings.js` into `settings-defaults.js`, which has no panel code, so
+  other modules and the tests can read a default without loading the whole
+  panel. Nothing changes for users.
 - **Trigger keywords are requested for several memories in one call.**
   With model-suggested triggers on (Profile B, or the option under
   Long-term memory), every new memory used to cost its own model call. A

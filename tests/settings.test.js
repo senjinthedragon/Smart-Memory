@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { host, resetHost } from './st-stub/host.mjs';
 import { MODULE_NAME } from '../constants.js';
-import { defaultSettings, loadSettings } from '../settings.js';
+import { defaultSettings, loadSettings } from '../settings-defaults.js';
 
 /** Stored settings as they would come out of SillyTavern's settings file. */
 function stored(settings) {

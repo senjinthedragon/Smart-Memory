@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { host, resetHost } from './st-stub/host.mjs';
 import { MODULE_NAME, META_KEY } from '../constants.js';
-import { defaultSettings } from '../settings.js';
+import { defaultSettings } from '../settings-defaults.js';
 import { getStateCard, replaceStateCard, loadStateLedger } from '../state-ledger.js';
 
 function setup() {

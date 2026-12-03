@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { host, resetHost } from './st-stub/host.mjs';
 import { MODULE_NAME } from '../constants.js';
-import { defaultSettings } from '../settings.js';
+import { defaultSettings } from '../settings-defaults.js';
 import { getEmbeddingBatch, clearEmbeddingCache } from '../embeddings.js';
 
 let requests = [];

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { host, resetHost, makeChat } from './st-stub/host.mjs';
 import { scriptedModel, tasks } from './st-stub/model.mjs';
 import { MODULE_NAME, META_KEY, EXTRACTION_MAX_CHARS, PROMPT_KEY_LONG } from '../constants.js';
-import { defaultSettings } from '../settings.js';
+import { defaultSettings } from '../settings-defaults.js';
 import { extractSessionMemories, consolidateSessionMemories } from '../session.js';
 import {
   extractAndStoreMemories,

@@ -31,7 +31,7 @@ import {
   PROMPT_KEY_RELATIONSHIPS,
   PROMPT_KEY_UNIFIED,
 } from '../constants.js';
-import { defaultSettings } from '../settings.js';
+import { defaultSettings } from '../settings-defaults.js';
 import { loadCharacterMemories, isReadOnly, getReadOnlyStartIndex } from '../longterm.js';
 import { clearSessionMemories, injectSessionMemories } from '../session.js';
 import { SlashCommandParser } from './st-stub/slash-commands/SlashCommandParser.js';

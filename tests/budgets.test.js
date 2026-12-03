@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { host, resetHost } from './st-stub/host.mjs';
 import { MODULE_NAME, META_KEY, PROMPT_KEY_LONG, PROMPT_KEY_SESSION } from '../constants.js';
-import { defaultSettings } from '../settings.js';
+import { defaultSettings } from '../settings-defaults.js';
 import {
   TUNABLE_TIERS,
   totalBudgetFromSettings,

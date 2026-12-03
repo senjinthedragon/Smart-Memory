@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { host, resetHost } from './st-stub/host.mjs';
 import { scriptedModel, tasks } from './st-stub/model.mjs';
 import { MODULE_NAME, META_KEY } from '../constants.js';
-import { defaultSettings } from '../settings.js';
+import { defaultSettings } from '../settings-defaults.js';
 import { state } from '../pipeline-state.js';
 import {
   loadArcs,

@@ -143,7 +143,8 @@ import {
   initTypePickers,
   showContinuityResult,
 } from './ui.js';
-import { defaultSettings, loadSettings, bindSettingsUI } from './settings.js';
+import { defaultSettings, loadSettings } from './settings-defaults.js';
+import { bindSettingsUI } from './settings.js';
 import { autoTuneBudgets } from './budgets.js';
 import { scheduleTurn, runManualPass } from './pipeline.js';
 import { clearTierTrimStats, resetTrimToastFlag, markChatLoadComplete } from './trim-stats.js';
