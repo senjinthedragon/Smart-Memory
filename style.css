@@ -735,6 +735,9 @@
 
 #smart_memory_settings .sm_add_memory_input {
   flex: 1;
+  /* A text field does not shrink below its default width by itself, and
+     pushed the Add button out of a narrow panel. */
+  min-width: 0;
   background: var(--sm-tint-strong);
   border: 1px solid var(--sm-line);
   border-radius: 3px;

@@ -75,6 +75,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Add button of the memory lists stuck out of a narrow panel.** The
+  text field next to it did not shrink below its default width, so on a
+  phone with a panel narrower than about 370 px the button reached up to
+  39 px past the edge, in the long-term and in the session list. The field
+  now gives way (`min-width: 0`). Found with a scan of the whole panel for
+  elements that leave it at 520, 380, 350 and 320 px; nothing else did.
 - **A long-term memory that came back in other words was stored a second
   time.** When a new memory reads much like a stored one and has no phrase
   that marks a change, the memory model is asked about the pair. The question
