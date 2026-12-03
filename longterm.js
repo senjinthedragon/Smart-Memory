@@ -26,6 +26,7 @@
  *
  * loadCharacterMemories       - returns the stored memory array for a character
  * saveCharacterMemories       - persists the memory array for a character
+ * deleteCharacterMemory       - deletes one memory with everything that refers to it, and re-injects
  * clearCharacterMemories      - deletes all memories for a character
  * formatMemoriesForPrompt     - formats the memory array as [type] content lines
  * extractAndStoreMemories     - runs extraction against recent messages and merges results;
@@ -100,6 +101,7 @@ import {
   carryOverUserEdits,
   getInjectBudget,
   sourceRange,
+  removeMemoryAt,
 } from './memory-utils.js';
 import { generateTriggersForMemories } from './triggers.js';
 import { batchVerify, getEmbeddingBatch, getHardwareProfile } from './embeddings.js';
@@ -266,6 +268,26 @@ export function saveCharacterMemories(characterName, memories) {
     memories,
     lastUpdated: Date.now(),
   };
+}
+
+/**
+ * Deletes one of a character's long-term memories, cleans up what referred
+ * to it, saves, and takes it out of the prompt.
+ * @param {string} characterName
+ * @param {string} memoryId
+ * @returns {Promise<boolean>} False if the character has no memory with that id.
+ */
+export async function deleteCharacterMemory(characterName, memoryId) {
+  if (!characterName || !memoryId) return false;
+  const memories = loadCharacterMemories(characterName);
+  const registry = loadCharacterEntityRegistry(characterName);
+  const index = memories.findIndex((m) => m.id === memoryId);
+  if (!removeMemoryAt(memories, index, registry)) return false;
+  saveCharacterMemories(characterName, memories);
+  saveCharacterEntityRegistry(characterName, registry);
+  saveSettingsDebounced();
+  await injectMemories(characterName);
+  return true;
 }
 
 /**

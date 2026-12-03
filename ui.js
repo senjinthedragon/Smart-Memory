@@ -57,7 +57,6 @@ import { getContext, extension_settings } from '../../../extensions.js';
 import {
   estimateTokens,
   MODULE_NAME,
-  META_KEY,
   MEMORY_TYPES,
   SESSION_TYPES,
   PROMPT_KEY_LONG,
@@ -75,12 +74,18 @@ import {
 import {
   loadCharacterMemories,
   saveCharacterMemories,
+  deleteCharacterMemory,
   injectMemories,
   loadRelationshipHistory,
   saveRelationshipHistory,
   injectRelationshipHistory,
 } from './longterm.js';
-import { loadSessionMemories, saveSessionMemories, injectSessionMemories } from './session.js';
+import {
+  loadSessionMemories,
+  saveSessionMemories,
+  deleteSessionMemory,
+  injectSessionMemories,
+} from './session.js';
 import { loadSceneHistory } from './scenes.js';
 import {
   loadArcs,
@@ -100,7 +105,7 @@ import {
 import { loadCanon } from './canon.js';
 import { loadProfiles } from './profiles.js';
 import { listEntities, retypeEntity, deleteEntity, mergeEntities } from './entities.js';
-import { getUnifiedTierBreakdown } from './unified-inject.js';
+import { getUnifiedTierBreakdown, maybeInjectUnified } from './unified-inject.js';
 import { hasEmbeddingFailed } from './embeddings.js';
 import {
   getTierTrimStats,
@@ -969,13 +974,12 @@ export function updateSessionUI() {
 
   $list.find('.sm_delete_session_memory').on('click', async function () {
     const idx = parseInt($(this).data('index'), 10);
-    const context = getContext();
-    const meta = context.chatMetadata?.[META_KEY];
-    if (!meta?.sessionMemories) return;
-    meta.sessionMemories.splice(idx, 1);
-    await context.saveMetadata();
-    injectSessionMemories();
+    if (!(await deleteSessionMemory(idx))) return;
+    maybeInjectUnified();
     updateSessionUI();
+    // The entity it mentioned has one memory less.
+    updateEntityPanel(getSelectedCharacterName());
+    updateTokenDisplay();
   });
 
   // Add memory form at the bottom of the list.
@@ -1812,15 +1816,14 @@ export function renderMemoriesList(memories, characterName) {
     );
   });
 
-  $list.find('.sm_delete_memory').on('click', function () {
-    const memId = $(this).data('memory-id');
-    const current = loadCharacterMemories(characterName);
-    const idx = current.findIndex((m) => m.id === memId);
-    if (idx === -1) return;
-    current.splice(idx, 1);
-    saveCharacterMemories(characterName, current);
-    saveSettingsDebounced();
-    renderMemoriesList(current, characterName);
+  $list.find('.sm_delete_memory').on('click', async function () {
+    const memId = String($(this).data('memory-id') ?? '');
+    if (!(await deleteCharacterMemory(characterName, memId))) return;
+    maybeInjectUnified();
+    renderMemoriesList(loadCharacterMemories(characterName), characterName);
+    // The entity it mentioned has one memory less.
+    updateEntityPanel(characterName);
+    updateTokenDisplay();
   });
 
   // Add memory form at the bottom of the list.

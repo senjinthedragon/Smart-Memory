@@ -12,6 +12,7 @@ import {
   prioritizeMemories,
   reconcileTypeEntries,
   selectProtectedMemories,
+  removeMemoryAt,
   setPassTurnType,
   sourceRange,
   snapshotForUserEdits,
@@ -461,4 +462,48 @@ test('sourceRange returns null for messages that are not in the chat', () => {
   assert.equal(sourceRange(chat, [{ mes: 'one' }]), null);
   assert.equal(sourceRange(chat, []), null);
   assert.equal(sourceRange(undefined, [chat[0]]), null);
+});
+
+test('removeMemoryAt brings back the memory that the deleted one had replaced', () => {
+  const memories = [
+    { id: 'old', content: 'Elara works at the forge.', superseded_by: 'new', valid_to: 12 },
+    { id: 'new', content: 'Elara left the forge.', supersedes: ['old'] },
+    { id: 'other', content: 'Port Varen lies south.', contradicts: ['new'], supersedes: ['new'] },
+  ];
+  const registry = [{ id: 'e1', name: 'Elara', memory_ids: ['old', 'new'] }];
+
+  const removed = removeMemoryAt(memories, 1, registry);
+
+  assert.equal(removed.id, 'new');
+  assert.deepEqual(
+    memories.map((m) => m.id),
+    ['old', 'other'],
+  );
+  // The older fact is current again instead of pointing at nothing.
+  assert.equal(memories[0].superseded_by, null);
+  assert.equal(memories[0].valid_to, null);
+  assert.deepEqual(memories[1].contradicts, []);
+  assert.deepEqual(memories[1].supersedes, []);
+  assert.deepEqual(registry[0].memory_ids, ['old']);
+});
+
+test('removeMemoryAt leaves everything alone for a position that does not exist', () => {
+  const memories = [{ id: 'a', content: 'One.' }];
+
+  assert.equal(removeMemoryAt(memories, 5), null);
+  assert.equal(removeMemoryAt(memories, -1), null);
+  assert.equal(removeMemoryAt(memories, NaN), null);
+  assert.equal(memories.length, 1);
+});
+
+test('removeMemoryAt removes a memory that has no id, by position', () => {
+  const memories = [{ content: 'Old entry without an id.' }, { id: 'b', content: 'Two.' }];
+
+  const removed = removeMemoryAt(memories, 0);
+
+  assert.equal(removed.content, 'Old entry without an id.');
+  assert.deepEqual(
+    memories.map((m) => m.id),
+    ['b'],
+  );
 });

@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { host, resetHost, makeChat } from './st-stub/host.mjs';
 import { scriptedModel, tasks } from './st-stub/model.mjs';
-import { MODULE_NAME, META_KEY, EXTRACTION_MAX_CHARS } from '../constants.js';
+import { MODULE_NAME, META_KEY, EXTRACTION_MAX_CHARS, PROMPT_KEY_LONG } from '../constants.js';
 import { defaultSettings } from '../settings.js';
 import { extractSessionMemories, consolidateSessionMemories } from '../session.js';
 import {
@@ -19,7 +19,9 @@ import {
   loadRelationshipHistory,
   consolidateMemories,
   injectMemories,
+  deleteCharacterMemory,
 } from '../longterm.js';
+import { loadCharacterEntityRegistry } from '../graph-migration.js';
 import { extractArcs } from '../arcs.js';
 import { generateProfiles, loadProfiles } from '../profiles.js';
 import { setPassTurnType } from '../memory-utils.js';
@@ -180,6 +182,30 @@ test('a memory records the messages it was read from and the chat they were in',
   await extractSessionMemories([host.chat[1], host.chat[4], host.chat[7]]);
   const session = host.chatMetadata[META_KEY].sessionMemories;
   assert.deepEqual(session[0].source_messages, [[1, 7]]);
+});
+
+test('deleting a long-term memory takes it out of the prompt and out of its entity', async () => {
+  setup({ relationships_enabled: false });
+  host.chat = makeChat(SHORT_CHAT);
+  scriptedModel({
+    longterm:
+      '[fact:2:permanent:entity=Elara/character] Elara grew up near Port Varen.\n' +
+      '[fact:2:permanent:entity=Elara/character] Elara has a burn scar on her right forearm.',
+  });
+  await extractAndStoreMemories('Elara', host.chat);
+  await injectMemories('Elara');
+  assert.ok(host.prompts[PROMPT_KEY_LONG].value.includes('burn scar'));
+  const scar = loadCharacterMemories('Elara').find((m) => m.content.includes('burn scar'));
+
+  assert.equal(await deleteCharacterMemory('Elara', scar.id), true);
+
+  assert.equal(loadCharacterMemories('Elara').length, 1);
+  assert.ok(!host.prompts[PROMPT_KEY_LONG].value.includes('burn scar'));
+  assert.ok(host.prompts[PROMPT_KEY_LONG].value.includes('Port Varen'));
+  const elara = loadCharacterEntityRegistry('Elara').find((e) => e.name === 'Elara');
+  assert.ok(!elara.memory_ids.includes(scar.id));
+  // A second click on a row that is already gone does nothing.
+  assert.equal(await deleteCharacterMemory('Elara', scar.id), false);
 });
 
 const TWO_FACTS =

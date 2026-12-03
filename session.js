@@ -29,6 +29,7 @@
  * saveSessionMemories        - persists the session memory array to chatMetadata
  * clearSessionMemories       - empties session memories for the current chat
  * purgeSessionMemoriesSince  - deletes all session memories with ts >= a given timestamp and repairs the entity registry
+ * deleteSessionMemory        - deletes one session memory with everything that refers to it, and re-injects
  * extractSessionMemories     - runs extraction against recent messages and merges results;
  *                              populates LLM-suggested triggers on Profile B or when opted in
  * consolidateSessionMemories - evaluates unprocessed entries against the consolidated base per type
@@ -80,6 +81,7 @@ import {
   carryOverUserEdits,
   getInjectBudget,
   sourceRange,
+  removeMemoryAt,
 } from './memory-utils.js';
 import { generateTriggersForMemories } from './triggers.js';
 import { smLog } from './logging.js';
@@ -216,6 +218,22 @@ export async function purgeSessionMemoriesSince(since) {
   await saveSessionMemories(kept);
   smLog(`[SmartMemory] Purged ${removed} session memories from read-only window.`);
   return removed;
+}
+
+/**
+ * Deletes one of the chat's session memories, cleans up what referred to it,
+ * saves, and takes it out of the prompt.
+ * @param {number} index - Position of the memory in the stored list.
+ * @returns {Promise<boolean>} False if there is no memory at that position.
+ */
+export async function deleteSessionMemory(index) {
+  const memories = loadSessionMemories();
+  const registry = loadSessionEntityRegistry();
+  if (!removeMemoryAt(memories, index, registry)) return false;
+  await saveSessionEntityRegistry(registry);
+  await saveSessionMemories(memories);
+  await injectSessionMemories();
+  return true;
 }
 
 // ---- Parsing ------------------------------------------------------------

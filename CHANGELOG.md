@@ -283,6 +283,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was cut into far more chunks, and model calls, than needed. A separate
   memory model now gets chunks up to the same size limit as every other
   extraction prompt.
+- **A deleted long-term memory stayed in the prompt.** Deleting a memory in
+  the panel removed it from storage and from the list, but the AI kept
+  receiving it until the next memory pass refreshed the prompt.
+- **Deleting a memory left loose ends.** If the deleted memory had replaced
+  an older one, the older one stayed retired forever, with a "superseded by"
+  link that led nowhere. It now becomes current again. The deleted memory is
+  also removed from other memories' conflict lists and from the entity it was
+  counted under.
 
 ### Changed
 

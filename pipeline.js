@@ -69,12 +69,7 @@ import {
   ensureSceneStart,
   findLatestExchangeStart,
 } from './scenes.js';
-import {
-  extractArcs,
-  injectArcs,
-  loadArcSummaries,
-  syncResolvedArcsToGroup,
-} from './arcs.js';
+import { extractArcs, injectArcs, loadArcSummaries, syncResolvedArcsToGroup } from './arcs.js';
 import { checkContinuity, generateRepair, injectRepair, clearRepair } from './continuity.js';
 import { getHardwareProfile } from './embeddings.js';
 import { generateCanon, injectCanon } from './canon.js';

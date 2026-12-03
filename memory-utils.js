@@ -40,6 +40,7 @@
  * snapshotForUserEdits      - records the user-visible state of a memory list before a slow operation
  * carryOverUserEdits        - re-applies deletions, edits and additions the user made while that operation ran
  * sourceRange               - where a set of messages sits in the chat, as [first, last] positions
+ * removeMemoryAt            - deletes one memory and every reference other memories and entities hold to it
  *
  * Note: this module has no SillyTavern runtime dependencies. Embedding calls are injected via
  * the embedFn parameter so tests can run under plain Node without loading extensions.js.
@@ -1084,4 +1085,42 @@ export function sourceRange(chat, messages) {
     if (index > last) last = index;
   }
   return first < 0 ? null : [first, last];
+}
+
+/**
+ * Deletes the memory at `index` and what points at it, so nothing is left
+ * referring to a memory that no longer exists:
+ *
+ * - A memory it had replaced becomes current again. Without this the older
+ *   fact would stay retired for good, with a "superseded by" link to nothing.
+ * - It is taken out of other memories' `supersedes` and `contradicts` lists.
+ * - It is taken out of the `memory_ids` of every entity in the registry.
+ *
+ * Mutates both arrays. The caller saves them.
+ *
+ * @param {Array<Object>} memories - The stored list the memory is in.
+ * @param {number} index - Its position in that list.
+ * @param {Array<Object>} [entityRegistry] - The registry that goes with the list.
+ * @returns {Object|null} The removed memory, or null if there is none at that index.
+ */
+export function removeMemoryAt(memories, index, entityRegistry = []) {
+  if (!Number.isInteger(index) || index < 0 || index >= memories.length) return null;
+  const [removed] = memories.splice(index, 1);
+  const id = removed?.id;
+  if (!id) return removed ?? null;
+
+  for (const mem of memories) {
+    if (mem.superseded_by === id) {
+      mem.superseded_by = null;
+      mem.valid_to = null;
+    }
+    if (Array.isArray(mem.supersedes)) mem.supersedes = mem.supersedes.filter((x) => x !== id);
+    if (Array.isArray(mem.contradicts)) mem.contradicts = mem.contradicts.filter((x) => x !== id);
+  }
+  for (const entity of entityRegistry ?? []) {
+    if (Array.isArray(entity.memory_ids)) {
+      entity.memory_ids = entity.memory_ids.filter((x) => x !== id);
+    }
+  }
+  return removed;
 }
