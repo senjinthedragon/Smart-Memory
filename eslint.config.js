@@ -32,6 +32,8 @@ export default [
         cancelAnimationFrame: 'readonly',
         // CSS variable inspection
         getComputedStyle: 'readonly',
+        // Element size changes (memory graph canvas)
+        ResizeObserver: 'readonly',
         // jQuery and toastr - provided by SillyTavern host page
         $: 'readonly',
         jQuery: 'readonly',

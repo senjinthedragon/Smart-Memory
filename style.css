@@ -1559,6 +1559,8 @@
   display: block;
   width: 100%;
   height: 100%;
+  /* The graph handles one- and two-finger gestures itself. */
+  touch-action: none;
 }
 
 #sm_graph_tooltip {

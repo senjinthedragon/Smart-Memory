@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Ollama source the line also shows prompt tokens, output tokens, how much
   of the output was thinking, and model load time, so a slow pass can be
   traced to the call that caused it.
+- **Memory graph on touch screens.** The graph only listened to a mouse. It
+  now works with a finger or a pen as well: drag with one finger to pan or
+  to move a node, pinch with two to zoom, tap a node to select it and read
+  its details.
 
 ### Fixed
 
@@ -302,6 +306,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A deleted pinned arc came back in group chats.** Deleting a pinned arc in
   a group chat removed it from the chat but not from the group's pinned arcs,
   so it returned the next time the chat was opened.
+- **Memory graph: clicking a node did nothing.** Click-to-highlight was in
+  the README but had never worked: every press on the canvas counted as the
+  start of a drag or a pan, and the code that selects a node was never
+  reached. A click now selects a node and dims everything that is not
+  directly connected to it; a click on the background clears the selection.
+- **Memory graph: Escape reached SillyTavern too.** Closing the graph with
+  Escape also closed the Extensions drawer behind it, or stopped a reply
+  that was being generated.
+- **Memory graph: opening it changed stored data.** To draw links between
+  session memories and long-term entities, the graph rewrote both entity
+  registries on every open, mixing memory ids of one store into the other
+  until the next memory pass cleaned them up, and saved the whole chat each
+  time. The links are now worked out for the picture only.
+- **Memory graph: blurry on high-density screens, wrong after a resize.** The
+  canvas was sized once, in CSS pixels. On a HiDPI screen it was drawn at
+  half resolution, and after resizing the window or rotating a phone the
+  picture was stretched and nodes no longer reacted where they were drawn.
 
 ### Changed
 

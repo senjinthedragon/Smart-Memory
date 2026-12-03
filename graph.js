@@ -21,15 +21,15 @@
  * Memory graph visualization: force-directed canvas rendering of entities and memories.
  *
  * showMemoryGraph - opens the full-screen graph overlay for a given character
+ * buildGraph      - works out the nodes and edges from what is stored (no DOM, changes nothing)
+ * isTap           - whether a press and its release were close enough together to count as a click
  */
 
 import { loadCharacterMemories } from './longterm.js';
 import { loadSessionMemories } from './session.js';
 import {
   loadCharacterEntityRegistry,
-  saveCharacterEntityRegistry,
   loadSessionEntityRegistry,
-  saveSessionEntityRegistry,
   reconcileEntityRegistry,
 } from './graph-migration.js';
 
@@ -122,27 +122,6 @@ let gs = null; // active graph state, null when closed
 export function showMemoryGraph(characterName) {
   if (gs) closeGraph();
 
-  // Repair any entity-memory links that the model missed before rendering.
-  // Both registries are reconciled against the combined memory pool so that a
-  // session memory can link to an LT entity and vice versa.
-  const ltMems = characterName
-    ? loadCharacterMemories(characterName).filter((m) => !m.superseded_by)
-    : [];
-  const sessionMems = loadSessionMemories().filter((m) => !m.superseded_by);
-  const allMems = [...ltMems, ...sessionMems];
-  if (characterName) {
-    const ltRegistry = loadCharacterEntityRegistry(characterName);
-    if (ltRegistry.length > 0) {
-      reconcileEntityRegistry(ltRegistry, allMems);
-      saveCharacterEntityRegistry(characterName, ltRegistry);
-    }
-  }
-  const sessionRegistry = loadSessionEntityRegistry();
-  if (sessionRegistry.length > 0) {
-    reconcileEntityRegistry(sessionRegistry, allMems);
-    saveSessionEntityRegistry(sessionRegistry).catch(console.error);
-  }
-
   const opts = { showSession: true, showRetired: false };
   const { nodes, edges } = buildGraph(characterName, opts);
 
@@ -168,7 +147,7 @@ export function showMemoryGraph(characterName) {
 
   const canvas = document.getElementById('sm_graph_canvas');
   const ctx = canvas.getContext('2d');
-  fitCanvas(canvas);
+  const view = fitCanvas(canvas);
 
   initPositions(nodes, edges);
 
@@ -178,6 +157,9 @@ export function showMemoryGraph(characterName) {
     nodeById: new Map(nodes.map((n) => [n.id, n])),
     canvas,
     ctx,
+    // Size of the drawing area in CSS pixels, and how many bitmap pixels one
+    // of those is. Everything except the bitmap itself works in CSS pixels.
+    view,
     characterName,
     opts,
     // Camera: pan offset (world units) and zoom scale.
@@ -186,6 +168,7 @@ export function showMemoryGraph(characterName) {
     dragging: null, // { node, offsetX, offsetY }
     hovered: null, // node or null
     selected: null, // node or null
+    press: null, // { x, y, moved } while one pointer is down
     mouseWorld: { x: 0, y: 0 },
     // Animation.
     alpha: 1.0,
@@ -211,19 +194,35 @@ export function showMemoryGraph(characterName) {
 // ---- Graph data builder -----------------------------------------------------
 
 /**
- * Builds the nodes and edges arrays from stored memory data.
+ * Builds the nodes and edges arrays from stored memory data. Reads only.
  * @param {string|null} characterName
  * @param {{ showSession: boolean, showRetired: boolean }} opts
  * @returns {{ nodes: object[], edges: object[] }}
  */
-function buildGraph(characterName, opts) {
+export function buildGraph(characterName, opts) {
   const nodes = [];
   const edges = [];
   const nodeById = new Map();
 
+  // ---- Memories ----
+  const ltMems = characterName ? loadCharacterMemories(characterName) : [];
+  const sessionMems = opts.showSession ? loadSessionMemories() : [];
+  const allMems = [...ltMems, ...sessionMems];
+  const filtered = opts.showRetired ? allMems : allMems.filter((m) => !m.superseded_by);
+
   // ---- Entity nodes ----
-  const ltEntities = characterName ? loadCharacterEntityRegistry(characterName) : [];
-  const sessionEntities = opts.showSession ? loadSessionEntityRegistry() : [];
+  // The picture links an entity to every memory that mentions it, in either
+  // store: a session memory to a long-term entity and the other way round.
+  // The stored registries only link inside their own store, so the links are
+  // worked out here, on copies. Looking at the graph changes nothing that is
+  // stored.
+  const linkable = filtered.map((m) => ({ ...m, entities: [...(m.entities ?? [])] }));
+  const ltEntities = characterName
+    ? structuredClone(loadCharacterEntityRegistry(characterName))
+    : [];
+  const sessionEntities = opts.showSession ? structuredClone(loadSessionEntityRegistry()) : [];
+  reconcileEntityRegistry(ltEntities, linkable);
+  reconcileEntityRegistry(sessionEntities, linkable);
 
   // Deduplicate by name|type. When the same entity appears in both LT and
   // session registries, merge their memory_ids so edges to both LT and session
@@ -263,11 +262,6 @@ function buildGraph(characterName, opts) {
   }
 
   // ---- Memory nodes ----
-  const ltMems = characterName ? loadCharacterMemories(characterName) : [];
-  const sessionMems = opts.showSession ? loadSessionMemories() : [];
-  const allMems = [...ltMems, ...sessionMems];
-
-  const filtered = opts.showRetired ? allMems : allMems.filter((m) => !m.superseded_by);
   // Keep top MAX_MEMORIES by importance, then recency.
   const sorted = [...filtered].sort(
     (a, b) => (b.importance ?? 1) - (a.importance ?? 1) || (b.ts ?? 0) - (a.ts ?? 0),
@@ -461,10 +455,13 @@ function tick() {
  * Draws the current graph state onto the canvas.
  */
 function render() {
-  const { nodes, edges, canvas, ctx, camera, selected, hovered } = gs;
-  const { width, height } = canvas;
+  const { nodes, edges, ctx, camera, selected, hovered } = gs;
+  const { width, height, dpr } = gs.view;
   const theme = getGraphTheme();
 
+  // The bitmap has dpr pixels per CSS pixel, so the picture is sharp on a
+  // high-density screen. From here on every number is in CSS pixels.
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
   // Background - matches the card's panel background from the active ST theme.
@@ -487,7 +484,10 @@ function render() {
     const b = nodeById.get(edge.target);
     if (!a || !b) continue;
 
-    const dimmed = selected && !highlightIds.has(edge.source) && !highlightIds.has(edge.target);
+    // An edge stays lit only between two lit nodes. One that runs on from a
+    // neighbour to a dimmed node would draw a bright line across the dimmed
+    // part of the picture.
+    const dimmed = selected && !(highlightIds.has(edge.source) && highlightIds.has(edge.target));
     const baseAlpha = edge.edgeType === 'supersedes' ? 0.75 : 0.22;
     const alpha = dimmed ? 0.04 : baseAlpha;
 
@@ -645,9 +645,9 @@ function renderTooltip() {
   }
 
   // Convert world coords to screen coords for positioning.
-  const { camera, canvas } = gs;
-  const sx = node.x * camera.scale + canvas.width / 2 + camera.x;
-  const sy = node.y * camera.scale + canvas.height / 2 + camera.y;
+  const { camera, canvas, view } = gs;
+  const sx = node.x * camera.scale + view.width / 2 + camera.x;
+  const sy = node.y * camera.scale + view.height / 2 + camera.y;
 
   const esc = (s) => $('<div>').text(s).html();
   const typeLabel = node.nodeType === 'entity' ? `Entity - ${node.subtype}` : node.subtype;
@@ -679,12 +679,12 @@ function renderTooltip() {
   left += overlayLeft;
   top += overlayTop;
 
-  if (left + tipW > canvas.width + overlayLeft - 4)
+  if (left + tipW > view.width + overlayLeft - 4)
     left = sx - tipW - node.radius * camera.scale - pad + overlayLeft;
   // Final clamp keeps tooltip inside canvas bounds on all sides, including
   // after a left-flip that would push it off the left edge on small screens.
-  left = Math.max(overlayLeft + 4, Math.min(left, canvas.width + overlayLeft - tipW - 4));
-  top = Math.max(overlayTop + 4, Math.min(top, canvas.height + overlayTop - tipH - 4));
+  left = Math.max(overlayLeft + 4, Math.min(left, view.width + overlayLeft - tipW - 4));
+  top = Math.max(overlayTop + 4, Math.min(top, view.height + overlayTop - tipH - 4));
 
   $tip.css({ left, top });
 }
@@ -721,9 +721,24 @@ function scheduleFrame() {
 
 // ---- Input handling ---------------------------------------------------------
 
+// A press that is released within this many CSS pixels of where it went down
+// is a click. Further than that it was a drag or a pan.
+const CLICK_SLOP = 5;
+
 /**
- * Converts a mouse event's position to world coordinates.
- * @param {MouseEvent} e
+ * Whether a press and its release were close enough together to count as a
+ * click (or a tap), as opposed to a drag.
+ * @param {{x: number, y: number}} down - Where the pointer went down.
+ * @param {{x: number, y: number}} up - Where it is now.
+ * @returns {boolean}
+ */
+export function isTap(down, up) {
+  return Math.hypot(up.x - down.x, up.y - down.y) <= CLICK_SLOP;
+}
+
+/**
+ * Converts a pointer position on screen to world coordinates.
+ * @param {{clientX: number, clientY: number}} e
  * @returns {{ x: number, y: number }}
  */
 function mouseToWorld(e) {
@@ -731,8 +746,8 @@ function mouseToWorld(e) {
   const sx = e.clientX - rect.left;
   const sy = e.clientY - rect.top;
   return {
-    x: (sx - gs.canvas.width / 2 - gs.camera.x) / gs.camera.scale,
-    y: (sy - gs.canvas.height / 2 - gs.camera.y) / gs.camera.scale,
+    x: (sx - gs.view.width / 2 - gs.camera.x) / gs.camera.scale,
+    y: (sy - gs.view.height / 2 - gs.camera.y) / gs.camera.scale,
   };
 }
 
@@ -754,20 +769,121 @@ function nodeAtWorld(wx, wy) {
 }
 
 /**
+ * Changes the zoom so that the point under a screen position stays under it.
+ * @param {number} clientX
+ * @param {number} clientY
+ * @param {number} scale - The new zoom, before clamping.
+ */
+function zoomAt(clientX, clientY, scale) {
+  const newScale = Math.max(0.2, Math.min(4, scale));
+  const rect = gs.canvas.getBoundingClientRect();
+  const mx = clientX - rect.left - gs.view.width / 2;
+  const my = clientY - rect.top - gs.view.height / 2;
+  gs.camera.x = mx - (mx - gs.camera.x) * (newScale / gs.camera.scale);
+  gs.camera.y = my - (my - gs.camera.y) * (newScale / gs.camera.scale);
+  gs.camera.scale = newScale;
+}
+
+/**
  * Binds all canvas and overlay event listeners, storing them for cleanup.
+ *
+ * Pointer events, so a mouse, a pen and a finger all work: press a node and
+ * move to drag it, press the background and move to pan, press and release in
+ * place to select. Two fingers zoom and pan.
+ *
  * @param {HTMLCanvasElement} canvas
  * @param {jQuery} $overlay
  * @param {string|null} characterName
  */
 function bindEvents(canvas, $overlay, characterName) {
-  // ---- Mouse move: hover + drag + pan ----
-  // Bound on document so drag and pan continue when the cursor leaves the canvas.
-  const onMouseMove = (e) => {
+  // Pointers that went down on the canvas and are still down.
+  const pointers = new Map();
+  // While two fingers are down: their distance and midpoint at the last move.
+  let pinch = null;
+
+  const pinchState = () => {
+    const [a, b] = [...pointers.values()];
+    return {
+      distance: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+    };
+  };
+
+  // The release of a drag is followed by a click event, which lands on the
+  // backdrop when the pointer was let go outside the card and would close the
+  // graph. The flag makes the backdrop handler skip that one click.
+  const endedDrag = () => {
+    gs._endedDrag = true;
+    setTimeout(() => {
+      if (gs) gs._endedDrag = false;
+    }, 0);
+  };
+
+  // ---- Pointer down: start a drag, a pan or a pinch ----
+  const onPointerDown = (e) => {
     if (!gs) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size >= 2) {
+      // A second finger turns whatever the first was doing into a pinch.
+      if (gs.dragging) {
+        gs.dragging.fixed = false;
+        gs.dragging = null;
+      }
+      gs.panning = false;
+      gs.press = null;
+      pinch = pointers.size === 2 ? pinchState() : pinch;
+      return;
+    }
+
+    gs.press = { x: e.clientX, y: e.clientY, moved: false };
+    const world = mouseToWorld(e);
+    const node = nodeAtWorld(world.x, world.y);
+
+    if (node) {
+      // Drag node.
+      gs.dragging = node;
+      gs.dragging.offsetX = node.x - world.x;
+      gs.dragging.offsetY = node.y - world.y;
+      node.fixed = true;
+    } else {
+      // Pan.
+      gs.panning = true;
+      gs.panStart = { x: e.clientX, y: e.clientY };
+      gs.cameraAtPanStart = { ...gs.camera };
+    }
+    canvas.style.cursor = 'grabbing';
+    wakeGraph();
+  };
+
+  // ---- Pointer move: hover, drag, pan, pinch ----
+  // Bound on document so drag and pan continue when the pointer leaves the canvas.
+  const onPointerMove = (e) => {
+    if (!gs) return;
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pinch) {
+      if (pointers.size !== 2) return;
+      const now = pinchState();
+      gs.camera.x += now.x - pinch.x;
+      gs.camera.y += now.y - pinch.y;
+      zoomAt(now.x, now.y, gs.camera.scale * (now.distance / pinch.distance));
+      pinch = now;
+      wakeGraph();
+      return;
+    }
+
+    if (gs.press && !isTap(gs.press, { x: e.clientX, y: e.clientY })) gs.press.moved = true;
+
     const world = mouseToWorld(e);
     gs.mouseWorld = world;
 
     if (gs.dragging) {
+      // A press that has not moved yet is still a click: the node stays put.
+      if (!gs.press?.moved) return;
       const node = gs.dragging;
       node.x = world.x + gs.dragging.offsetX;
       node.y = world.y + gs.dragging.offsetY;
@@ -785,6 +901,9 @@ function bindEvents(canvas, $overlay, characterName) {
       return;
     }
 
+    // A finger does not hover. What it taps is selected instead.
+    if (e.pointerType === 'touch') return;
+
     // Hover detection: only when cursor is actually over the canvas.
     const rect = canvas.getBoundingClientRect();
     const overCanvas =
@@ -801,92 +920,88 @@ function bindEvents(canvas, $overlay, characterName) {
     }
   };
 
-  // ---- Mouse down: start drag or pan ----
-  const onMouseDown = (e) => {
-    if (!gs) return;
-    e.preventDefault();
-    const world = mouseToWorld(e);
-    const node = nodeAtWorld(world.x, world.y);
-
-    if (node && e.button === 0) {
-      // Drag node.
-      gs.dragging = node;
-      gs.dragging.offsetX = node.x - world.x;
-      gs.dragging.offsetY = node.y - world.y;
-      node.fixed = true;
-      canvas.style.cursor = 'grabbing';
-      wakeGraph();
-    } else if (!node && e.button === 0) {
-      // Pan.
-      gs.panning = true;
-      gs.panStart = { x: e.clientX, y: e.clientY };
-      gs.cameraAtPanStart = { ...gs.camera };
-      canvas.style.cursor = 'grabbing';
-      wakeGraph();
-    }
-  };
-
-  // ---- Mouse up: end drag or pan, handle click ----
+  // ---- Pointer up: end drag or pan, and select on a click ----
   // Bound on document so releasing outside the canvas still clears drag/pan state.
-  const onMouseUp = (e) => {
+  const onPointerUp = (e) => {
     if (!gs) return;
+    if (!pointers.delete(e.pointerId)) return;
+
+    if (pinch) {
+      // The finger that stays down does nothing more until it is lifted too.
+      if (pointers.size < 2) pinch = null;
+      endedDrag();
+      return;
+    }
+
+    const press = gs.press;
+    gs.press = null;
+    // In place and not interrupted: a click on a node selects it (again:
+    // deselects), a click on the background deselects.
+    const clicked = Boolean(press) && !press.moved && e.type === 'pointerup';
+
     if (gs.dragging) {
       const node = gs.dragging;
       node.fixed = false;
       gs.dragging = null;
-      gs._endedDrag = true; // suppress the overlay click-outside handler this cycle
-      canvas.style.cursor = 'pointer';
-      return;
-    }
-    if (gs.panning) {
+      canvas.style.cursor = e.pointerType === 'touch' ? 'grab' : 'pointer';
+      if (clicked) gs.selected = node === gs.selected ? null : node;
+      endedDrag();
+    } else if (gs.panning) {
       gs.panning = false;
-      gs._endedDrag = true;
       canvas.style.cursor = 'grab';
-      return;
+      if (clicked) gs.selected = null;
+      endedDrag();
     }
-    // Click: select/deselect - only when released over the canvas.
-    if (e.button === 0 && e.target === canvas) {
-      const world = mouseToWorld(e);
-      const node = nodeAtWorld(world.x, world.y);
-      gs.selected = node === gs.selected ? null : node;
-      wakeGraph();
-    }
+    wakeGraph();
   };
 
   // ---- Scroll: zoom ----
   const onWheel = (e) => {
     if (!gs) return;
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.1 : 0.91;
-    const newScale = Math.max(0.2, Math.min(4, gs.camera.scale * factor));
-    // Zoom toward the cursor position.
-    const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left - canvas.width / 2;
-    const my = e.clientY - rect.top - canvas.height / 2;
-    gs.camera.x = mx - (mx - gs.camera.x) * (newScale / gs.camera.scale);
-    gs.camera.y = my - (my - gs.camera.y) * (newScale / gs.camera.scale);
-    gs.camera.scale = newScale;
+    zoomAt(e.clientX, e.clientY, gs.camera.scale * (e.deltaY < 0 ? 1.1 : 0.91));
     wakeGraph();
   };
 
   // ---- Keyboard: Escape to close ----
+  // In the capture phase, and the event goes no further: SillyTavern listens
+  // for Escape on the document as well, and would close the Extensions
+  // drawer behind this dialog or stop a reply that is being generated.
   const onKeyDown = (e) => {
-    if (e.key === 'Escape') closeGraph();
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closeGraph();
   };
 
-  document.addEventListener('mousemove', onMouseMove);
-  canvas.addEventListener('mousedown', onMouseDown);
-  document.addEventListener('mouseup', onMouseUp);
+  // ---- Resize: the window, a rotated phone, a moved browser zoom ----
+  const resizeObserver =
+    typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => {
+          if (!gs) return;
+          gs.view = fitCanvas(canvas);
+          // Resizing the bitmap wipes it. Draw now, not a frame later.
+          render();
+        })
+      : null;
+  resizeObserver?.observe(canvas.parentElement);
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  document.addEventListener('pointermove', onPointerMove);
+  document.addEventListener('pointerup', onPointerUp);
+  document.addEventListener('pointercancel', onPointerUp);
   canvas.addEventListener('wheel', onWheel, { passive: false });
-  document.addEventListener('keydown', onKeyDown);
+  document.addEventListener('keydown', onKeyDown, true);
 
   // Store for cleanup.
   gs._cleanup = () => {
-    document.removeEventListener('mousemove', onMouseMove);
-    canvas.removeEventListener('mousedown', onMouseDown);
-    document.removeEventListener('mouseup', onMouseUp);
+    canvas.removeEventListener('pointerdown', onPointerDown);
+    document.removeEventListener('pointermove', onPointerMove);
+    document.removeEventListener('pointerup', onPointerUp);
+    document.removeEventListener('pointercancel', onPointerUp);
     canvas.removeEventListener('wheel', onWheel);
-    document.removeEventListener('keydown', onKeyDown);
+    document.removeEventListener('keydown', onKeyDown, true);
+    resizeObserver?.disconnect();
   };
 
   // ---- Overlay UI buttons ----
@@ -921,10 +1036,7 @@ function bindEvents(canvas, $overlay, characterName) {
 
   // Click outside the card to close - but not if a drag just ended.
   $overlay.on('click', (e) => {
-    if (gs?._endedDrag) {
-      gs._endedDrag = false;
-      return;
-    }
+    if (gs?._endedDrag) return;
     if (e.target === $overlay[0]) closeGraph();
   });
 }
@@ -953,7 +1065,7 @@ function rebuildGraph(characterName) {
  * clipped regardless of screen size.
  */
 function fitCameraToNodes() {
-  const { nodes, canvas } = gs;
+  const { nodes, view } = gs;
   if (nodes.length === 0) return;
 
   let minX = Infinity,
@@ -971,8 +1083,8 @@ function fitCameraToNodes() {
   const contentW = maxX - minX + pad * 2;
   const contentH = maxY - minY + pad * 2;
   const scale = Math.min(
-    canvas.width / contentW,
-    canvas.height / contentH,
+    view.width / contentW,
+    view.height / contentH,
     2, // don't over-zoom for very sparse graphs
   );
 
@@ -997,13 +1109,19 @@ function closeGraph() {
 }
 
 /**
- * Sizes the canvas to match its wrapper element's actual pixel dimensions.
+ * Sizes the canvas bitmap to its wrapper: one bitmap pixel per device pixel.
  * @param {HTMLCanvasElement} canvas
+ * @returns {{width: number, height: number, dpr: number}} The drawing area in CSS pixels and the
+ *   device pixel ratio.
  */
 function fitCanvas(canvas) {
   const wrap = canvas.parentElement;
-  canvas.width = wrap.clientWidth || 800;
-  canvas.height = wrap.clientHeight || 500;
+  const width = wrap.clientWidth || 800;
+  const height = wrap.clientHeight || 500;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  return { width, height, dpr };
 }
 
 // ---- DOM builder ------------------------------------------------------------
