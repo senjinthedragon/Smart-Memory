@@ -582,6 +582,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `settings.js` into `settings-defaults.js`, which has no panel code, so
   other modules and the tests can read a default without loading the whole
   panel. Nothing changes for users.
+- **The settings panel code is split by panel section.** `settings.js` was
+  one 2,400-line function that bound every control. Each section of the
+  panel now has its own function, grouped into modules by what they are
+  about: model sources and embeddings, the model test, the memory tiers,
+  the story tiers, the actions on the whole chat, and the general settings.
+  A few handlers had ended up under the wrong heading over time (Summarize
+  Now under canon, the read-only switch under the state ledger); they are
+  with their own section again. The code of every handler is unchanged and
+  bound in the same order. Nothing changes for users.
 - **Trigger keywords are requested for several memories in one call.**
   With model-suggested triggers on (Profile B, or the option under
   Long-term memory), every new memory used to cost its own model call. A
