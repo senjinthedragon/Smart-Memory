@@ -362,6 +362,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Delete buttons on relationship and perspective entries are red like the
   other delete buttons, and the resolve and remove buttons on story arcs
   are the same size as their neighbours.
+- **Template tooltips had lost their placeholder.** The tooltips for the four
+  injection templates read "Use as the placeholder": the placeholder name
+  itself (`{{memories}}`, `{{session}}`, `{{summary}}`, `{{canon}}`) was
+  swallowed when the settings page was rendered. The example text shown in
+  the empty template boxes had the same gap and a stray `\n`.
+- Tooltips referred to "Catch Up"; the button is called Memorize Chat. The
+  embedding API key field no longer shows the key as plain text.
 
 ### Changed
 

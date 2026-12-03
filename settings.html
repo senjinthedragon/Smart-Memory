@@ -112,7 +112,7 @@
           <div id="sm_token_bar" class="sm-token-bar"></div>
         </div>
         <div class="sm-token-total">
-          <span id="sm_token_used">~0</span> / <span id="sm_token_max">?</span> tokens &mdash;
+          <span id="sm_token_used">~0</span> / <span id="sm_token_max">?</span> tokens -
           <span id="sm_token_pct">0</span>% of context
         </div>
         <div id="sm_token_group_rows" class="sm-token-group-rows" style="display: none"></div>
@@ -146,7 +146,7 @@
                 Extract Now
                 <span
                   class="sm-info"
-                  data-tooltip="Extracts long-term memories from the last 20 messages. For the full chat backlog use Catch Up instead."
+                  data-tooltip="Extracts long-term memories from the last 20 messages. For the full chat backlog use Memorize Chat instead."
                   >ⓘ</span
                 >
               </span>
@@ -203,7 +203,7 @@
               Template
               <span
                 class="sm-info"
-                data-tooltip="Wraps the memory list before injecting it into the prompt. Use {{memories}} as the placeholder."
+                data-tooltip="Wraps the memory list before injecting it into the prompt. Use \{{memories}} as the placeholder."
                 >ⓘ</span
               >
             </label>
@@ -211,7 +211,7 @@
               id="sm_longterm_template"
               class="text_pole textarea_compact"
               rows="2"
-              placeholder="Memories from previous conversations:\n{{memories}}"
+              placeholder="Memories from previous conversations:&#10;\{{memories}}"
             ></textarea>
           </div>
           <div class="sm-block sm-advanced-only">
@@ -290,7 +290,7 @@
                 Extract Now
                 <span
                   class="sm-info"
-                  data-tooltip="Extracts session details from the last 40 messages. For the full chat backlog use Catch Up instead."
+                  data-tooltip="Extracts session details from the last 40 messages. For the full chat backlog use Memorize Chat instead."
                   >ⓘ</span
                 >
               </span>
@@ -346,7 +346,7 @@
               Template
               <span
                 class="sm-info"
-                data-tooltip="Use {{session}} as the placeholder for the session memory list."
+                data-tooltip="Use \{{session}} as the placeholder for the session memory list."
                 >ⓘ</span
               >
             </label>
@@ -354,7 +354,7 @@
               id="sm_session_template"
               class="text_pole textarea_compact"
               rows="2"
-              placeholder="Details from this session:\n{{session}}"
+              placeholder="Details from this session:&#10;\{{session}}"
             ></textarea>
           </div>
           <div class="sm-block sm-advanced-only">
@@ -466,7 +466,7 @@
               Template
               <span
                 class="sm-info"
-                data-tooltip="Wraps the summary text before injecting it into the prompt. Use {{summary}} as the placeholder for the summary content."
+                data-tooltip="Wraps the summary text before injecting it into the prompt. Use \{{summary}} as the placeholder for the summary content."
                 >ⓘ</span
               >
             </label>
@@ -474,7 +474,7 @@
               id="sm_compaction_template"
               class="text_pole textarea_compact"
               rows="2"
-              placeholder="Story so far:\n{{summary}}"
+              placeholder="Story so far:&#10;\{{summary}}"
             ></textarea>
           </div>
           <div class="sm-block sm-advanced-only">
@@ -535,7 +535,7 @@
                 Extract Scene
                 <span
                   class="sm-info"
-                  data-tooltip="Summarizes the current scene buffer (messages since the last detected scene break) as a scene entry. Falls back to the last 40 messages if no buffer exists. For the full chat backlog use Catch Up instead."
+                  data-tooltip="Summarizes the current scene buffer (messages since the last detected scene break) as a scene entry. Falls back to the last 40 messages if no buffer exists. For the full chat backlog use Memorize Chat instead."
                   >ⓘ</span
                 >
               </span>
@@ -654,7 +654,7 @@
                 Extract Arcs Now
                 <span
                   class="sm-info"
-                  data-tooltip="Extracts story arcs from the last 100 messages. Arcs need a broader window than other tiers to detect resolutions. For the full chat backlog use Catch Up instead."
+                  data-tooltip="Extracts story arcs from the last 100 messages. Arcs need a broader window than other tiers to detect resolutions. For the full chat backlog use Memorize Chat instead."
                   >ⓘ</span
                 >
               </span>
@@ -928,7 +928,7 @@
               Template
               <span
                 class="sm-info"
-                data-tooltip="Wraps the canon text before injecting it into the prompt. Use {{canon}} as the placeholder."
+                data-tooltip="Wraps the canon text before injecting it into the prompt. Use \{{canon}} as the placeholder."
                 >ⓘ</span
               >
             </label>
@@ -936,7 +936,7 @@
               id="sm_canon_template"
               class="text_pole textarea_compact"
               rows="2"
-              placeholder="Character history:&#10;{{canon}}"
+              placeholder="Character history:&#10;\{{canon}}"
             ></textarea>
           </div>
           <div class="sm-block sm-advanced-only">
@@ -2002,7 +2002,7 @@
                 >
                 <input
                   id="sm_embedding_api_key"
-                  type="text"
+                  type="password"
                   class="text_pole"
                   placeholder="sk-..."
                   autocomplete="off"
