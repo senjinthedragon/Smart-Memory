@@ -133,7 +133,7 @@ export function waitsForEditor($container, options) {
   if (!options?.background) return false;
   const $editing = $container
     .find('.sm_memory_edit_input')
-    .closest('.sm_memory_item, .sm_arc_item')
+    .closest('.sm_memory_item, .sm_arc_item, .sm_scene_item')
     .add($container.find('.sm_state_card_editor:visible').closest('.sm_state_card_section'));
   if ($editing.length === 0) return false;
   $container.find('button').not($editing.find('button')).prop('disabled', true);

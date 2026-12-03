@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now works with a finger or a pen as well: drag with one finger to pan or
   to move a node, pinch with two to zoom, tap a node to select it and read
   its details.
+- **Scene summaries can be edited and deleted.** Scene History was the one
+  list in the panel that could only be cleared as a whole. A summary that a
+  small model got wrong stayed in every prompt until newer scenes pushed it
+  out, or until you edited the chat file by hand. Each scene now has an
+  edit and a delete button. The change reaches the prompt at once, and a
+  memory pass that finishes while you are editing leaves your text alone.
+  Thanks to Lunar for pointing out the gap.
 
 ### Fixed
 
@@ -80,8 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a duplicate of the first one, and long chats ended up with a single
   stored scene. The start of the current scene is now stored with the chat
   as a position and survives reloads. Chats that already hold a wrong scene
-  keep it until it is pushed out by new ones or deleted in the Scene History
-  panel; Memorize Chat rebuilds the list.
+  keep it until you correct or delete it in the Scene History panel or newer
+  scenes push it out; Memorize Chat rebuilds the list.
 - **Switching chats during a memory pass no longer puts the previous
   character's memories into the new chat's prompt.** A pass that was
   waiting on the model when you opened another chat carried on when the

@@ -25,7 +25,7 @@
  * updateShortTermUI            - syncs the short-term summary textarea
  * updateCanonUI                - populates the canon display and status line
  * updateRelationshipHistoryUI  - re-renders the relationship history panel with edit/delete/add controls
- * updateScenesUI               - re-renders the scene history list
+ * updateScenesUI               - re-renders the scene history list with edit/delete controls
  * updateArcsUI                 - re-renders the story arcs list
  * updateProfilesUI             - renders the profiles display panel
  * updateEpistemicUI            - re-renders the Perspectives & Secrets entry list with add/edit/delete controls
@@ -39,7 +39,7 @@ import {
   saveRelationshipHistory,
   injectRelationshipHistory,
 } from './longterm.js';
-import { loadSceneHistory } from './scenes.js';
+import { loadSceneHistory, saveSceneHistory, injectSceneHistory } from './scenes.js';
 import {
   loadArcs,
   saveArcs,
@@ -62,7 +62,8 @@ import {
   injectEpistemicKnowledge,
   shrinkEpistemicBudgetIfPossible,
 } from './epistemic.js';
-import { waitsForEditor, replaceAddForm, updateTokenDisplay } from './ui.js';
+import { maybeInjectUnified } from './unified-inject.js';
+import { escapeHtml, waitsForEditor, replaceAddForm, updateTokenDisplay } from './ui.js';
 
 /** Syncs the short-term summary textarea with the current summary text. */
 export function updateShortTermUI(summary) {
@@ -152,10 +153,17 @@ export function updateRelationshipHistoryUI(characterName) {
   }
 }
 
-/** Re-renders the scene history list. */
-export function updateScenesUI() {
-  const history = loadSceneHistory();
+/**
+ * Re-renders the scene history list. Each summary can be edited or deleted:
+ * a stored summary goes into every prompt from then on, so a wrong one has
+ * to be correctable from the panel.
+ * @param {{background?: boolean}} [options] - `background`: a refresh nobody asked for (a pass
+ *   finished). It leaves the list alone while a summary is being edited.
+ */
+export function updateScenesUI(options) {
   const $list = $('#sm_scenes_list');
+  if (waitsForEditor($list, options)) return;
+  const history = loadSceneHistory();
   $list.empty();
 
   if (history.length === 0) {
@@ -163,10 +171,69 @@ export function updateScenesUI() {
     return;
   }
 
-  history.forEach((s, i) => {
-    $list.append(
-      `<div class="sm_scene_item"><b>Scene ${i + 1}:</b> ${$('<div>').text(s.summary).html()}</div>`,
+  // Scenes have no id. A scene is found again by when it was stored and what
+  // it says: a pass can add a scene or push the oldest one out while an
+  // editor is open, so positions do not hold.
+  const positionOf = (scenes, scene) =>
+    scenes.findIndex((s) => s.ts === scene.ts && s.summary === scene.summary);
+  const gone = () => {
+    toastr.warning(
+      'That scene is no longer in the history: a memory pass changed it in the meantime.',
+      'Smart Memory',
     );
+    updateScenesUI();
+  };
+  const afterChange = () => {
+    injectSceneHistory();
+    maybeInjectUnified();
+    updateTokenDisplay();
+    updateScenesUI();
+  };
+
+  history.forEach((scene, i) => {
+    const $item = $(`
+      <div class="sm_scene_item">
+        <span class="sm_scene_text"><b>Scene ${i + 1}:</b> ${escapeHtml(scene.summary)}</span>
+        <button class="sm_edit_scene menu_button" title="Edit this scene summary"><i class="fa-solid fa-pencil"></i></button>
+        <button class="sm_delete_scene menu_button" title="Delete this scene from the history"><i class="fa-solid fa-trash-can"></i></button>
+      </div>
+    `);
+
+    $item.find('.sm_edit_scene').on('click', () => {
+      const $textarea = $('<textarea class="sm_memory_edit_input">').val(scene.summary);
+      const $save = $('<button class="sm_save_scene menu_button" title="Save">Save</button>');
+      const $cancel = $(
+        '<button class="sm_cancel_scene menu_button" title="Cancel">Cancel</button>',
+      );
+      $item.find('.sm_scene_text').replaceWith($textarea);
+      $item.find('.sm_edit_scene, .sm_delete_scene').remove();
+      $item.append($save, $cancel);
+      $textarea.trigger('focus');
+
+      $save.on('click', async () => {
+        const summary = String($textarea.val()).trim();
+        if (!summary) return;
+        const scenes = loadSceneHistory();
+        const at = positionOf(scenes, scene);
+        if (at < 0) return gone();
+        scenes[at].summary = summary;
+        await saveSceneHistory(scenes);
+        afterChange();
+      });
+
+      $cancel.on('click', () => updateScenesUI());
+    });
+
+    $item.find('.sm_delete_scene').on('click', async () => {
+      const scenes = loadSceneHistory();
+      const at = positionOf(scenes, scene);
+      if (at < 0) return gone();
+      scenes.splice(at, 1);
+      await saveSceneHistory(scenes);
+      afterChange();
+    });
+
+    $list.append($item);
   });
 }
 

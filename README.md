@@ -106,7 +106,7 @@ The rolling summary sits alongside canon if you have it enabled - both can be ac
 
 ### Scene Detection and History
 
-Smart Memory watches for scene transitions - time skips, location changes, those little `---` dividers between scenes, and intimate partner changes. When one is detected, a short summary of the completed scene is saved. The last few scene summaries are kept in context so the AI always knows where the story has been, not just where it is.
+Smart Memory watches for scene transitions - time skips, location changes, those little `---` dividers between scenes, and intimate partner changes. When one is detected, a short summary of the completed scene is saved. The last few scene summaries are kept in context so the AI always knows where the story has been, not just where it is. A summary that came out wrong can be corrected or removed in the Scene History panel: each scene has an edit and a delete button, and the change is in the prompt of your next message.
 
 ### Story Arcs - Open Threads
 

@@ -478,12 +478,14 @@
 #smart_memory_settings .sm_edit_memory,
 #smart_memory_settings .sm_edit_session_memory,
 #smart_memory_settings .sm_edit_arc,
+#smart_memory_settings .sm_edit_scene,
 #smart_memory_settings .sm_resolve_arc,
 #smart_memory_settings .sm_jump_source,
 #smart_memory_settings .sm_delete_memory,
 #smart_memory_settings .sm_delete_session_memory,
 #smart_memory_settings .sm_memory_delete,
 #smart_memory_settings .sm_delete_arc,
+#smart_memory_settings .sm_delete_scene,
 #smart_memory_settings .sm_remove_resolved_arc {
   flex-shrink: 0;
   padding: 2px 6px;
@@ -494,6 +496,7 @@
 #smart_memory_settings .sm_edit_memory,
 #smart_memory_settings .sm_edit_session_memory,
 #smart_memory_settings .sm_edit_arc,
+#smart_memory_settings .sm_edit_scene,
 #smart_memory_settings .sm_resolve_arc,
 #smart_memory_settings .sm_jump_source {
   color: inherit;
@@ -503,6 +506,7 @@
 #smart_memory_settings .sm_delete_session_memory,
 #smart_memory_settings .sm_memory_delete,
 #smart_memory_settings .sm_delete_arc,
+#smart_memory_settings .sm_delete_scene,
 #smart_memory_settings .sm_remove_resolved_arc {
   color: #c06060;
 }
@@ -510,6 +514,7 @@
 #smart_memory_settings .sm_edit_memory:hover,
 #smart_memory_settings .sm_edit_session_memory:hover,
 #smart_memory_settings .sm_edit_arc:hover,
+#smart_memory_settings .sm_edit_scene:hover,
 #smart_memory_settings .sm_resolve_arc:hover,
 #smart_memory_settings .sm_jump_source:hover {
   opacity: 1;
@@ -519,6 +524,7 @@
 #smart_memory_settings .sm_delete_session_memory:hover,
 #smart_memory_settings .sm_memory_delete:hover,
 #smart_memory_settings .sm_delete_arc:hover,
+#smart_memory_settings .sm_delete_scene:hover,
 #smart_memory_settings .sm_remove_resolved_arc:hover {
   color: #e07070;
   opacity: 1;
@@ -561,7 +567,8 @@
 
 #smart_memory_settings .sm_save_memory,
 #smart_memory_settings .sm_save_session_memory,
-#smart_memory_settings .sm_save_arc {
+#smart_memory_settings .sm_save_arc,
+#smart_memory_settings .sm_save_scene {
   flex-shrink: 0;
   padding: 2px 8px;
   opacity: 0.85;
@@ -569,7 +576,8 @@
 
 #smart_memory_settings .sm_cancel_memory,
 #smart_memory_settings .sm_cancel_session_memory,
-#smart_memory_settings .sm_cancel_arc {
+#smart_memory_settings .sm_cancel_arc,
+#smart_memory_settings .sm_cancel_scene {
   flex-shrink: 0;
   padding: 2px 8px;
   opacity: 0.6;
@@ -577,13 +585,15 @@
 
 #smart_memory_settings .sm_save_memory:hover,
 #smart_memory_settings .sm_save_session_memory:hover,
-#smart_memory_settings .sm_save_arc:hover {
+#smart_memory_settings .sm_save_arc:hover,
+#smart_memory_settings .sm_save_scene:hover {
   opacity: 1;
 }
 
 #smart_memory_settings .sm_cancel_memory:hover,
 #smart_memory_settings .sm_cancel_session_memory:hover,
-#smart_memory_settings .sm_cancel_arc:hover {
+#smart_memory_settings .sm_cancel_arc:hover,
+#smart_memory_settings .sm_cancel_scene:hover {
   opacity: 1;
 }
 
@@ -843,12 +853,33 @@
 }
 
 #smart_memory_settings .sm_scene_item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   padding: 4px 8px;
   background: var(--sm-tint);
   border-left: 3px solid oklch(62% 0.14 36);
   border-radius: 0 4px 4px 0;
   font-size: 0.875em;
   line-height: 1.4;
+}
+
+#smart_memory_settings .sm_scene_text {
+  flex: 1;
+  word-break: break-word;
+}
+
+/* A summary is a few sentences: its editor gets the full width, with Save
+   and Cancel on a row of their own below it. */
+#smart_memory_settings .sm_scene_item:has(> .sm_memory_edit_input) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+#smart_memory_settings .sm_scene_item > .sm_memory_edit_input {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  min-height: 6em;
 }
 
 /* ── Continuity result ───────────────────────────────────────────────────── */

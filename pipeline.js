@@ -588,7 +588,7 @@ async function sceneStep(turn) {
     );
     if (!wasBreak || chatChanged()) return;
     injectSceneHistory();
-    updateScenesUI();
+    updateScenesUI(PASS_REFRESH);
     maybeInjectUnified();
     updateTokenDisplay();
     // What each character knows is stored under the panel's character. In a
