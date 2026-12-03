@@ -463,6 +463,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   need less give their unused budget to tiers that are trimming, as the
   tooltip always said, and when all tiers together need more than the
   total, each is cut by the same proportion. Advanced mode is unchanged.
+- **The extraction frequency dropdown could show a preset that was not in
+  effect.** After the two "extract every" values were changed in advanced
+  mode, simple mode still showed the last preset chosen. It now shows the
+  preset that matches the real values, or "Custom" with the numbers.
+- Status messages and console lines of Memorize Chat still called it
+  "Catch-up". The trigger keyword tooltip said one model call per memory;
+  it is one per ten since they are batched. The Unified injection tooltip
+  and README entry said it merges all tiers; it merges seven, and
+  relationship history, Perspectives & Secrets and state cards keep their
+  own slots.
 
 ### Changed
 

@@ -21,7 +21,7 @@
  * Long-term memory: per-character persistent facts stored in extension_settings.
  *
  * Memories survive across all sessions and are injected at the start of every
- * new chat with the same character. A fresh-start flag in chatMetadata suppresses
+ * new chat with the same character. The read-only flag in chatMetadata suppresses
  * extraction for a specific chat while keeping injection active.
  *
  * loadCharacterMemories       - returns the stored memory array for a character
@@ -39,8 +39,8 @@
  * saveRelationshipHistory     - persists the relationship history map for a character
  * clearRelationshipHistory    - deletes the relationship history for a character
  * injectRelationshipHistory   - pushes relevant relationship state into the prompt via PROMPT_KEY_RELATIONSHIPS
- * isFreshStart                - returns whether the current chat has fresh-start enabled
- * setFreshStart               - toggles the fresh-start flag and saves chatMetadata
+ * isReadOnly                  - returns whether the current chat is in read-only mode
+ * setReadOnly                 - sets the read-only flag and saves chatMetadata
  * getReadOnlyStartIndex       - returns the chat index at which read-only mode was last enabled
  * setReadOnlyStartIndex       - stores or clears the read-only window start index (also stores/clears readOnlyStartTime)
  * getReadOnlyStartTime        - returns the Unix ms timestamp at which read-only mode was last enabled
@@ -982,8 +982,8 @@ export async function consolidateMemories(characterName, force = false) {
 
 /**
  * Injects the character's stored memories into the prompt.
- * Clears the injection slot if fresh-start is active, no character is set,
- * or the character has no memories yet.
+ * Clears the injection slot if no character is set or the character has no
+ * memories yet.
  * @param {string} characterName
  * @param {boolean} [updateTelemetry=false] - If true, increment retrieval_count for injected memories.
  *   Only pass true from the post-extraction path (one real AI response turn). All other callers
@@ -1347,23 +1347,27 @@ function updateRelationshipTelemetry(_tokens) {
   // after each injection cycle. No separate wiring needed here.
 }
 
-// ---- Fresh-start helpers ------------------------------------------------
+// ---- Read-only mode -----------------------------------------------------
+
+// The flag is stored as `freshStart`, the name the feature had before it was
+// called read-only. The key stays for chats saved with it. It has nothing to
+// do with the Fresh Start button, which deletes a character's memories.
 
 /**
- * Returns whether the current chat has fresh-start enabled.
- * When true, long-term memories are not injected for this chat.
+ * Returns whether the current chat is in read-only mode: memories are
+ * injected as usual, and nothing from this chat is written to memory.
  * @returns {boolean}
  */
-export function isFreshStart() {
+export function isReadOnly() {
   const context = getContext();
   return context.chatMetadata?.[META_KEY]?.freshStart === true;
 }
 
 /**
- * Toggles the fresh-start flag for the current chat and saves chatMetadata.
+ * Sets the read-only flag for the current chat and saves chatMetadata.
  * @param {boolean} value
  */
-export async function setFreshStart(value) {
+export async function setReadOnly(value) {
   const context = getContext();
   if (!context.chatMetadata) context.chatMetadata = {};
   if (!context.chatMetadata[META_KEY]) context.chatMetadata[META_KEY] = {};

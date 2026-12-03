@@ -45,7 +45,7 @@ import {
   consolidateMemories,
   injectMemories,
   injectRelationshipHistory,
-  isFreshStart,
+  isReadOnly,
 } from './longterm.js';
 import { consolidateSessionMemories, injectSessionMemories } from './session.js';
 import {
@@ -245,7 +245,7 @@ export async function runMemorizeChat(characterName, characters) {
   if (state.extractionRunning || state.compactionRunning || activeRun) return 'busy';
   // Read-only keeps the chat out of memory. A run would skip the extraction
   // tiers and still write scenes, the summary and the extraction cutoff.
-  if (isFreshStart()) return 'read-only';
+  if (isReadOnly()) return 'read-only';
 
   const context = getContext();
   state.extractionRunning = true;
@@ -355,7 +355,7 @@ export async function runMemorizeChat(characterName, characters) {
             if (!stopped() && isEpistemicEnabled()) {
               setStatusMessage(`Scene ${foundScenes.length}: extracting epistemic knowledge...`);
               await extractEpistemicKnowledge(sceneBuffer, characterName).catch((err) => {
-                console.error('[SmartMemory] Catch-up epistemic extraction error:', err);
+                console.error('[SmartMemory] Memorize Chat: epistemic extraction error:', err);
               });
             }
             sceneBuffer = carried;
@@ -371,7 +371,10 @@ export async function runMemorizeChat(characterName, characters) {
           if (isEpistemicEnabled()) {
             setStatusMessage('Extracting epistemic knowledge from final scene...');
             await extractEpistemicKnowledge(sceneBuffer, characterName).catch((err) => {
-              console.error('[SmartMemory] Catch-up epistemic extraction error (final):', err);
+              console.error(
+                '[SmartMemory] Memorize Chat: epistemic extraction error (final):',
+                err,
+              );
             });
           }
         }
@@ -384,7 +387,7 @@ export async function runMemorizeChat(characterName, characters) {
           const scene = toSummarise[n];
           setStatusMessage(`Summarizing scene ${n + 1} of ${toSummarise.length}...`);
           const sceneSummary = await summarizeScene(scene).catch((err) => {
-            console.error('[SmartMemory] Catch-up scene summary failed:', err);
+            console.error('[SmartMemory] Memorize Chat: scene summary failed:', err);
             return null;
           });
           if (sceneSummary && !(await isDuplicateScene(sceneSummary))) {
@@ -410,7 +413,7 @@ export async function runMemorizeChat(characterName, characters) {
         // this would write the old chat's scenes into the chat now open.
         if (!chatLeft()) {
           await saveSceneHistory(sceneHistory).catch((err) => {
-            console.error('[SmartMemory] Catch-up scene history save failed:', err);
+            console.error('[SmartMemory] Memorize Chat: scene history save failed:', err);
           });
           updateTokenDisplay();
         }
@@ -424,7 +427,7 @@ export async function runMemorizeChat(characterName, characters) {
           if (stopped()) break;
           setStatusMessage(`Consolidating long-term memories for ${name}...`);
           await consolidateMemories(name, true).catch((err) => {
-            console.error('[SmartMemory] Catch-up final consolidation failed:', err);
+            console.error('[SmartMemory] Memorize Chat: final consolidation failed:', err);
           });
         }
         updateTokenDisplay();
@@ -432,7 +435,7 @@ export async function runMemorizeChat(characterName, characters) {
       if (!stopped() && settings.session_enabled) {
         setStatusMessage('Consolidating session memories...');
         await consolidateSessionMemories(true, stopped).catch((err) => {
-          console.error('[SmartMemory] Catch-up final session consolidation failed:', err);
+          console.error('[SmartMemory] Memorize Chat: final session consolidation failed:', err);
         });
         updateTokenDisplay();
       }
@@ -449,7 +452,7 @@ export async function runMemorizeChat(characterName, characters) {
             }
           })
           .catch((err) => {
-            console.error('[SmartMemory] Catch-up compaction failed:', err);
+            console.error('[SmartMemory] Memorize Chat: compaction failed:', err);
           });
         updateTokenDisplay();
       }
@@ -462,7 +465,7 @@ export async function runMemorizeChat(characterName, characters) {
         if (stopped()) break;
         setStatusMessage(`Generating character & world profiles for ${name}...`);
         const profiles = await generateProfiles(name, stopped).catch((err) => {
-          console.error('[SmartMemory] Catch-up profile generation failed:', err);
+          console.error('[SmartMemory] Memorize Chat: profile generation failed:', err);
           return null;
         });
         // Update UI with the selected character's profiles - other characters'
@@ -510,14 +513,14 @@ export async function runMemorizeChat(characterName, characters) {
     saveSettingsDebounced();
 
     if (stopped()) {
-      setStatusMessage('Catch-up cancelled.');
-      toastr.warning('Catch-up cancelled. Partial results have been saved.', 'Smart Memory', {
+      setStatusMessage('Memorize Chat cancelled.');
+      toastr.warning('Memorize Chat cancelled. Partial results have been saved.', 'Smart Memory', {
         timeOut: 5000,
         positionClass: 'toast-bottom-right',
       });
     } else {
-      setStatusMessage('Catch-up complete.');
-      toastr.success('Full catch-up extraction finished.', 'Smart Memory', {
+      setStatusMessage('Memorize Chat complete.');
+      toastr.success('Memorize Chat finished.', 'Smart Memory', {
         timeOut: 4000,
         positionClass: 'toast-bottom-right',
       });

@@ -64,7 +64,7 @@ import {
   loadRelationshipHistory,
   saveRelationshipHistory,
   injectRelationshipHistory,
-  isFreshStart,
+  isReadOnly,
 } from './longterm.js';
 import {
   clearEpistemicKnowledge,
@@ -136,7 +136,7 @@ import {
   updateShortTermUI,
   updateCanonUI,
   updateProfilesUI,
-  updateFreshStartUI,
+  updateReadOnlyUI,
   updateEntityPanel,
   updateTokenDisplay,
   updateEmbeddingNotice,
@@ -337,7 +337,7 @@ export const defaultSettings = {
   // Experimental: merge all tier content into a single IN_PROMPT block instead
   // of injecting each tier into its own named slot at different depths/positions.
   unified_injection: false,
-  unified_position: 2, // extension_prompt_types.IN_PROMPT (Before Main Prompt)
+  unified_position: 2, // extension_prompt_types.BEFORE_PROMPT (Before Main Prompt)
   unified_depth: 0,
   unified_role: 0, // extension_prompt_roles.SYSTEM
 
@@ -369,7 +369,34 @@ function applySettingsMode(mode) {
     const total = totalBudgetFromSettings(extension_settings[MODULE_NAME]);
     $('#sm_total_budget').val(total);
     $('#sm_total_budget_value').text(total);
+    syncExtractionFrequency();
   }
+}
+
+/**
+ * Makes the simple-mode frequency dropdown show what the two "extract every"
+ * settings really are. After a change in advanced mode they can match none of
+ * the presets; a "Custom" entry is shown then, instead of a preset that is
+ * not in effect.
+ */
+function syncExtractionFrequency() {
+  const s = extension_settings[MODULE_NAME];
+  const $select = $('#sm_extraction_frequency');
+  $select.find('option[value="custom"]').remove();
+  const longTerm = s.longterm_extract_every;
+  const session = s.session_extract_every;
+  const preset = Object.keys(EXTRACTION_FREQUENCY_MAP).find(
+    (name) => EXTRACTION_FREQUENCY_MAP[name] === longTerm && longTerm === session,
+  );
+  if (preset) {
+    $select.val(preset);
+    return;
+  }
+  const label =
+    longTerm === session
+      ? `Custom (every ${longTerm} messages)`
+      : `Custom (long-term every ${longTerm}, session every ${session})`;
+  $select.append($('<option value="custom">').text(label)).val('custom');
 }
 
 // Typing in the panel re-injects once the typing has paused this long.
@@ -582,7 +609,7 @@ export function bindSettingsUI(ctrl) {
    * @returns {boolean}
    */
   function refusedInReadOnly() {
-    if (!isFreshStart()) return false;
+    if (!isReadOnly()) return false;
     toastr.warning(
       'This chat is in read-only mode, so nothing is extracted from it. Switch read-only off first.',
       'Smart Memory',
@@ -673,7 +700,7 @@ export function bindSettingsUI(ctrl) {
     updateRelationshipHistoryUI(state.selectedGroupCharacter);
     updateEpistemicUI(state.selectedGroupCharacter);
     updateSessionUI();
-    updateFreshStartUI(isFreshStart());
+    updateReadOnlyUI(isReadOnly());
     updateCanonUI(state.selectedGroupCharacter);
     updateProfilesUI(loadProfiles(state.selectedGroupCharacter));
     // Re-inject the character-specific slots so updateTokenDisplay reads
@@ -1198,22 +1225,24 @@ export function bindSettingsUI(ctrl) {
     renderTier();
   });
 
-  $('#sm_extraction_frequency')
-    .val(s.extraction_frequency ?? 'medium')
-    .on('change', function () {
-      const freq = $(this).val();
-      const every = EXTRACTION_FREQUENCY_MAP[freq] ?? 3;
-      const settings = extension_settings[MODULE_NAME];
-      settings.extraction_frequency = freq;
-      settings.longterm_extract_every = every;
-      settings.session_extract_every = every;
-      saveSettingsDebounced();
-      // Keep the advanced sliders in sync so switching to advanced mode shows the right values.
-      $('#sm_longterm_extract_every').val(every);
-      $('#sm_longterm_extract_every_value').text(every);
-      $('#sm_session_extract_every').val(every);
-      $('#sm_session_extract_every_value').text(every);
-    });
+  syncExtractionFrequency();
+  $('#sm_extraction_frequency').on('change', function () {
+    const freq = $(this).val();
+    // "Custom" only reports values set in advanced mode. It sets nothing.
+    if (!(freq in EXTRACTION_FREQUENCY_MAP)) return;
+    const every = EXTRACTION_FREQUENCY_MAP[freq];
+    const settings = extension_settings[MODULE_NAME];
+    settings.extraction_frequency = freq;
+    settings.longterm_extract_every = every;
+    settings.session_extract_every = every;
+    saveSettingsDebounced();
+    // Keep the advanced sliders in sync so switching to advanced mode shows the right values.
+    $('#sm_longterm_extract_every').val(every);
+    $('#sm_longterm_extract_every_value').text(every);
+    $('#sm_session_extract_every').val(every);
+    $('#sm_session_extract_every_value').text(every);
+    syncExtractionFrequency();
+  });
 
   // ---- Short-term (compaction) ----------------------------------------
   $('#sm_compaction_enabled')
@@ -1850,7 +1879,7 @@ export function bindSettingsUI(ctrl) {
 
     // The box follows what is stored, not what was clicked: read-only stays
     // on when the question was closed without an answer or a pass is running.
-    updateFreshStartUI(isFreshStart());
+    updateReadOnlyUI(isReadOnly());
     await injectMemories(getSelectedCharacterName());
     await injectSessionMemories();
     updateSessionUI();
@@ -2186,9 +2215,9 @@ export function bindSettingsUI(ctrl) {
       saveSettingsDebounced();
     });
 
-  $('#sm_arcs_inject_budget_value').text(s.arcs_inject_budget ?? 200);
+  $('#sm_arcs_inject_budget_value').text(s.arcs_inject_budget ?? 700);
   $('#sm_arcs_inject_budget')
-    .val(s.arcs_inject_budget ?? 200)
+    .val(s.arcs_inject_budget ?? 700)
     .on('input', function () {
       const v = parseInt($(this).val(), 10);
       extension_settings[MODULE_NAME].arcs_inject_budget = v;
@@ -2267,7 +2296,7 @@ export function bindSettingsUI(ctrl) {
     });
   });
 
-  // ---- Catch Up -------------------------------------------------------
+  // ---- Memorize Chat --------------------------------------------------
 
   $('#sm_catch_up').on('click', async function () {
     if (state.extractionRunning || state.compactionRunning || isMemorizeRunning()) {
@@ -2280,7 +2309,7 @@ export function bindSettingsUI(ctrl) {
       return;
     }
     // Read-only keeps this chat out of memory. Memorizing it is the opposite.
-    if (isFreshStart()) {
+    if (isReadOnly()) {
       toastr.warning(
         'This chat is in read-only mode. Switch read-only off before memorizing it.',
         'Smart Memory',
@@ -2309,8 +2338,8 @@ export function bindSettingsUI(ctrl) {
     try {
       await runMemorizeChat(characterName, characters);
     } catch (err) {
-      showError('Catch-up', err);
-      setStatusMessage('Catch-up failed.');
+      showError('Memorize Chat', err);
+      setStatusMessage('Memorize Chat failed.');
     } finally {
       $('#sm_cancel_catch_up').hide();
       $('#sm_catch_up').show();
@@ -2439,7 +2468,7 @@ export function bindSettingsUI(ctrl) {
     updateLongTermUI(characterName);
     updateRelationshipHistoryUI(characterName);
     updateEpistemicUI(characterName);
-    updateFreshStartUI(isFreshStart());
+    updateReadOnlyUI(isReadOnly());
     updateSessionUI();
     updateScenesUI();
     updateArcsUI();

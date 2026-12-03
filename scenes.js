@@ -323,7 +323,7 @@ export async function processSceneBreak(
   // succession at the start of a new scene (e.g. several messages all
   // describing a morning wake-up), producing summaries of a scene that has
   // not had a chance to develop.
-  const minMessages = settings.scene_min_messages ?? 5;
+  const minMessages = settings.scene_min_messages ?? 3;
   const nonSystemMessages = sceneMessages.filter((m) => m.mes && !m.is_system);
   if (nonSystemMessages.length < minMessages) {
     smLog(

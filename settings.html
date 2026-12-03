@@ -1760,7 +1760,7 @@
                 Unified injection
                 <span
                   class="sm-info"
-                  data-tooltip="Merges all memory tiers into a single IN_PROMPT block instead of injecting each tier into its own named slot at different depths. Puts the most stable content first (canon, long-term) and most immediate content last (session, arcs) so the model sees current goals closest to its response. Disables per-tier depth and position settings while active."
+                  data-tooltip="Merges the summary, canon, long-term memories, profiles, scene history, session memories and story arcs into a single block instead of injecting each into its own slot at different depths. Puts the most stable content first (canon, long-term) and most immediate content last (session, arcs) so the model sees current goals closest to its response. Disables the depth and position settings of those tiers while active. Relationship history, Perspectives &amp; Secrets and state cards keep their own slots."
                   >ⓘ</span
                 >
               </span>
@@ -1806,7 +1806,7 @@
                 Generate contextual triggers for new memories
                 <span
                   class="sm-info"
-                  data-tooltip="After each extraction pass, asks the memory model to suggest synonyms, related concepts, and situational cues for each new long-term and session memory. These are used to surface the memory when relevant topics come up in conversation, even if the exact words are different. Adds one model call per new memory extracted. Always on for Profile B."
+                  data-tooltip="After each extraction pass, asks the memory model to suggest synonyms, related concepts, and situational cues for each new long-term and session memory. These are used to surface the memory when relevant topics come up in conversation, even if the exact words are different. Adds one model call for every ten new memories. Always on for Profile B, whatever this box says."
                   >ⓘ</span
                 >
               </span>
@@ -1892,7 +1892,7 @@
               Extraction frequency
               <span
                 class="sm-info"
-                data-tooltip="How often Smart Memory reads new messages and extracts memories. Low = every 5 messages, Medium = every 3, High = every message. Higher frequency means more up-to-date memory but more model calls."
+                data-tooltip="How often Smart Memory reads new messages and extracts memories. Low = every 5 messages, Medium = every 3, High = every message. Higher frequency means more up-to-date memory but more model calls. Shows Custom when the two frequencies were set to other values in advanced mode."
                 >ⓘ</span
               >
             </label>

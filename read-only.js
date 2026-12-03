@@ -28,7 +28,7 @@
  * prompt). Closing the question without choosing leaves read-only on.
  *
  * The flag and the start of the session are stored per chat by the helpers
- * in longterm.js (isFreshStart, setFreshStart, getReadOnlyStartIndex, ...).
+ * in longterm.js (isReadOnly, setReadOnly, getReadOnlyStartIndex, ...).
  *
  * startReadOnly - switches read-only on and notes where the session starts
  * endReadOnly   - asks what to do with the session and switches read-only off
@@ -38,7 +38,7 @@ import { getContext } from '../../../extensions.js';
 import { callGenericPopup, POPUP_TYPE } from '../../../../scripts/popup.js';
 import { hideChatMessageRange } from '../../../../scripts/chats.js';
 import {
-  setFreshStart,
+  setReadOnly,
   getReadOnlyStartIndex,
   getReadOnlyStartTime,
   setReadOnlyStartIndex,
@@ -53,7 +53,7 @@ import { isMemorizeRunning, commitReadOnlyWindow } from './memorize.js';
  * @returns {Promise<void>}
  */
 export async function startReadOnly() {
-  await setFreshStart(true);
+  await setReadOnly(true);
   // Also records the time, which is what session memories are purged by if
   // the session is discarded.
   await setReadOnlyStartIndex(getContext().chat?.length ?? 0);
@@ -82,7 +82,7 @@ export async function endReadOnly(characterName, characters) {
   const hasSession = startIndex !== null && endIndex >= startIndex;
 
   if (!hasSession) {
-    await setFreshStart(false);
+    await setReadOnly(false);
     await setReadOnlyStartIndex(null);
     return 'off';
   }
@@ -104,7 +104,7 @@ export async function endReadOnly(characterName, characters) {
   if (answer) {
     // Read-only goes off first: the extraction pass skips every tier while
     // it is on.
-    await setFreshStart(false);
+    await setReadOnly(false);
     await setReadOnlyStartIndex(null);
     const outcome = await commitReadOnlyWindow(startIndex, characterName, characters);
     return outcome === 'left' ? 'left' : 'committed';
@@ -116,7 +116,7 @@ export async function endReadOnly(characterName, characters) {
     );
   }
   await hideChatMessageRange(startIndex, endIndex, false);
-  await setFreshStart(false);
+  await setReadOnly(false);
   await setReadOnlyStartIndex(null);
   return 'discarded';
 }

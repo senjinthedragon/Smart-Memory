@@ -41,7 +41,7 @@
  * buildTypePicker         - builds a custom type-picker widget
  * initTypePickers         - registers the document-level close handler for type pickers
  * updateEmbeddingNotice   - shows/hides the embedding inactive notice
- * updateFreshStartUI      - syncs the fresh-start checkbox and body class
+ * updateReadOnlyUI        - syncs the read-only checkbox and body class
  * updateSessionUI         - re-renders the session memory list
  * updateScenesUI          - re-renders the scene history list
  * updateArcsUI            - re-renders the story arcs list
@@ -895,10 +895,14 @@ export function updateEmbeddingNotice() {
   $('#sm_embedding_notice').toggle(inactive);
 }
 
-/** Syncs the Fresh Start checkbox state. */
-export function updateFreshStartUI(freshStart) {
-  $('#sm_read_only').prop('checked', !!freshStart);
-  $('body').toggleClass('sm-read-only', !!freshStart);
+/**
+ * Syncs the read-only checkbox and the body class that hides SillyTavern's
+ * delete-message buttons.
+ * @param {boolean} readOnly
+ */
+export function updateReadOnlyUI(readOnly) {
+  $('#sm_read_only').prop('checked', !!readOnly);
+  $('body').toggleClass('sm-read-only', !!readOnly);
 }
 
 /**

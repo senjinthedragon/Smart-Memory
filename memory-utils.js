@@ -980,8 +980,8 @@ export function adaptiveBudgets(settings, turnType) {
     longterm: settings.longterm_inject_budget ?? 500,
     session: settings.session_inject_budget ?? 400,
     scenes: settings.scene_inject_budget ?? 300,
-    arcs: settings.arcs_inject_budget ?? 400,
-    profiles: settings.profiles_inject_budget ?? 200,
+    arcs: settings.arcs_inject_budget ?? 700,
+    profiles: settings.profiles_inject_budget ?? 400,
   };
 
   const multipliers = BUDGET_MULTIPLIERS[turnType] ?? BUDGET_MULTIPLIERS.dialogue;

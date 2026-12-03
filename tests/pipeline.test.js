@@ -32,7 +32,7 @@ import {
   PROMPT_KEY_UNIFIED,
 } from '../constants.js';
 import { defaultSettings } from '../settings.js';
-import { loadCharacterMemories, isFreshStart, getReadOnlyStartIndex } from '../longterm.js';
+import { loadCharacterMemories, isReadOnly, getReadOnlyStartIndex } from '../longterm.js';
 import { clearSessionMemories, injectSessionMemories } from '../session.js';
 import { SlashCommandParser } from './st-stub/slash-commands/SlashCommandParser.js';
 import { state, getChatCharacters } from '../pipeline-state.js';
@@ -584,7 +584,7 @@ test('read-only: turns store nothing, and committing the session reads it into m
   const outcome = await endReadOnly('Elara', getChatCharacters());
 
   assert.equal(outcome, 'committed');
-  assert.equal(isFreshStart(), false);
+  assert.equal(isReadOnly(), false);
   assert.equal(getReadOnlyStartIndex(), null);
   // The session went through the same pass as any other stretch of chat.
   assert.deepEqual(tasks(calls), ['session', 'longterm', 'relationships', 'arcs', 'profiles']);
@@ -630,7 +630,7 @@ test('read-only: closing the question without an answer leaves read-only on', as
   const outcome = await endReadOnly('Elara', getChatCharacters());
 
   assert.equal(outcome, 'kept');
-  assert.equal(isFreshStart(), true);
+  assert.equal(isReadOnly(), true);
   assert.equal(getReadOnlyStartIndex(), 4);
   assert.deepEqual(host.hidden, []);
   assert.ok(host.chat.every((m) => !m.is_system));
@@ -647,7 +647,7 @@ test('read-only: discarding hides the session and extracts nothing', async () =>
   const outcome = await endReadOnly('Elara', getChatCharacters());
 
   assert.equal(outcome, 'discarded');
-  assert.equal(isFreshStart(), false);
+  assert.equal(isReadOnly(), false);
   assert.equal(getReadOnlyStartIndex(), null);
   assert.deepEqual(host.hidden, [{ start: 4, end: 5, unhide: false }]);
   assert.deepEqual(tasks(calls), []);
@@ -695,7 +695,7 @@ test('read-only: it cannot be switched off while a memory pass is running', asyn
   state.extractionRunning = false;
 
   assert.equal(outcome, 'busy');
-  assert.equal(isFreshStart(), true);
+  assert.equal(isReadOnly(), true);
   assert.deepEqual(host.popups, [], 'the question is not asked');
 });
 

@@ -18,8 +18,11 @@
  */
 
 /**
- * Unified injection mode: merges all active tier content into a single
- * IN_PROMPT block instead of injecting each tier into its own named slot.
+ * Unified injection mode: merges the content of seven tiers (summary, canon,
+ * long-term, profiles, scenes, session, arcs) into a single block instead of
+ * injecting each into its own named slot. Relationship history, Perspectives
+ * & Secrets, state cards, triggered memories and the repair note keep their
+ * own slots in either mode.
  *
  * injectUnified           - reads individual tier slots, composes them, clears
  *                           the individual slots, and injects the merged block

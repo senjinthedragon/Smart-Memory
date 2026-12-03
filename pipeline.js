@@ -51,7 +51,7 @@ import {
   extractAndStoreMemories,
   consolidateMemories,
   injectMemories,
-  isFreshStart,
+  isReadOnly,
   injectRelationshipHistory,
 } from './longterm.js';
 import { updateLastActive } from './recap.js';
@@ -268,7 +268,7 @@ export async function runExtractionPass({
   try {
     // ---- Session memories: chat-wide, one store for everyone in the chat.
     checkpoint();
-    if (settings.session_enabled && sessionMessages.length > 0 && !isFreshStart()) {
+    if (settings.session_enabled && sessionMessages.length > 0 && !isReadOnly()) {
       onStep?.('extracting session');
       // Remember which memories existed so the new ones can be linked to the
       // current scene afterwards.
@@ -318,7 +318,7 @@ export async function runExtractionPass({
       const messages = isGroup
         ? longtermMessages.filter((m) => m.is_user || m.name === name)
         : longtermMessages;
-      if (!settings.longterm_enabled || messages.length === 0 || isFreshStart()) continue;
+      if (!settings.longterm_enabled || messages.length === 0 || isReadOnly()) continue;
 
       onStep?.(`extracting long-term for ${name}`);
       const count = await extractAndStoreMemories(name, messages, setStatusMessage).catch((err) => {
@@ -365,7 +365,7 @@ export async function runExtractionPass({
     // Counted first so a resolution in this pass can be detected below: the
     // number of arc summaries only grows when an arc closes.
     const arcSummariesBefore = settings.arcs_enabled ? loadArcSummaries().length : 0;
-    if (settings.arcs_enabled && !isFreshStart()) {
+    if (settings.arcs_enabled && !isReadOnly()) {
       onStep?.('extracting arcs');
       const count = await extractArcs(arcMessages, soloCharacter, stopped).catch((err) => {
         console.error('[SmartMemory] Arc extraction error:', err);
@@ -380,7 +380,7 @@ export async function runExtractionPass({
 
     // ---- State ledger.
     checkpoint();
-    if (!isFreshStart()) {
+    if (!isReadOnly()) {
       if (isStateLedgerEnabled()) onStep?.('updating state ledger');
       await runStateCardExtraction(soloCharacter, longtermMessages, stopped).catch((err) => {
         console.error('[SmartMemory] State ledger extraction error:', err);
@@ -395,7 +395,7 @@ export async function runExtractionPass({
       // and entities are the same as last time.
       for (const name of characters) {
         checkpoint();
-        if (!settings.profiles_enabled || isFreshStart()) continue;
+        if (!settings.profiles_enabled || isReadOnly()) continue;
         onStep?.(`updating profiles for ${name}`);
         const profiles = await generateProfiles(name, stopped).catch((err) => {
           console.error('[SmartMemory] Profile generation error:', err);
@@ -416,7 +416,7 @@ export async function runExtractionPass({
       if (
         settings.canon_enabled &&
         settings.arcs_enabled &&
-        !isFreshStart() &&
+        !isReadOnly() &&
         getHardwareProfile() === 'b' &&
         loadArcSummaries().length > arcSummariesBefore
       ) {
@@ -509,7 +509,7 @@ async function compactionStep({ settings, chatChanged }) {
     !settings.compaction_enabled ||
     state.compactionRunning ||
     state.extractionRunning ||
-    isFreshStart()
+    isReadOnly()
   ) {
     return;
   }
@@ -555,7 +555,7 @@ async function compactionStep({ settings, chatChanged }) {
  */
 async function sceneStep(turn) {
   const { settings, context, chatChanged, sceneCheckText, prevAiMsgText, exchangeStart } = turn;
-  if (!settings.scene_enabled || !sceneCheckText || isFreshStart() || state.extractionRunning) {
+  if (!settings.scene_enabled || !sceneCheckText || isReadOnly() || state.extractionRunning) {
     return;
   }
   try {
@@ -741,7 +741,7 @@ function scheduledProfileRegen(turn) {
     !settings.profiles_enabled ||
     (settings.profiles_regen_every ?? 0) <= 0 ||
     getHardwareProfile() !== 'b' ||
-    isFreshStart() ||
+    isReadOnly() ||
     state.messagesSinceLastProfileRegen < settings.profiles_regen_every
   ) {
     return;

@@ -74,7 +74,7 @@ import { runCompaction, injectSummary, loadAndInjectSummary } from './compaction
 import {
   injectMemories,
   loadCharacterMemories,
-  isFreshStart,
+  isReadOnly,
   injectRelationshipHistory,
 } from './longterm.js';
 import { updateLastActive, getAwayHours, generateRecap, displayRecap } from './recap.js';
@@ -122,7 +122,7 @@ import {
   updateScenesUI,
   updateArcsUI,
   updateTokenDisplay,
-  updateFreshStartUI,
+  updateReadOnlyUI,
   updateCanonUI,
   updateProfilesUI,
   updateRelationshipHistoryUI,
@@ -377,7 +377,7 @@ async function onChatChangedImpl() {
     updateRelationshipHistoryUI(state.selectedGroupCharacter);
     updateEpistemicUI(state.selectedGroupCharacter);
     updateSessionUI();
-    updateFreshStartUI(isFreshStart());
+    updateReadOnlyUI(isReadOnly());
     updateCanonUI(state.selectedGroupCharacter);
     updateProfilesUI(loadProfiles(state.selectedGroupCharacter));
     updateEntityPanel(state.selectedGroupCharacter);
@@ -450,7 +450,7 @@ async function onChatChangedImpl() {
     }
   }
 
-  const freshStart = isFreshStart();
+  const freshStart = isReadOnly();
 
   // Restore all injected context from the previous session.
   const summary = loadAndInjectSummary();
@@ -473,7 +473,7 @@ async function onChatChangedImpl() {
   updateLongTermUI(characterName);
   updateRelationshipHistoryUI(characterName);
   updateEpistemicUI(characterName);
-  updateFreshStartUI(freshStart);
+  updateReadOnlyUI(freshStart);
   updateSessionUI();
   updateScenesUI();
   updateArcsUI();
@@ -785,7 +785,7 @@ jQuery(async function () {
       settings.canon_enabled &&
       settings.arcs_enabled &&
       charName &&
-      !isFreshStart() &&
+      !isReadOnly() &&
       getHardwareProfile() === 'b'
     ) {
       await generateCanon(charName)
@@ -802,7 +802,7 @@ jQuery(async function () {
   // active. Long-term memories will continue forming in the current chat and
   // will not roll back if they later switch to the checkpoint/branch.
   $(document).on('click', '.mes_create_bookmark, .mes_create_branch', () => {
-    if (!isFreshStart()) {
+    if (!isReadOnly()) {
       toastr.warning(
         'Smart Memory is still active. Enable read-only mode first to keep this session consequence-free.',
         'Smart Memory',
