@@ -103,10 +103,17 @@ function element(selector) {
   return proxy;
 }
 
+// Markup the extension builds with $(`<div ...>`) is kept, so a test can look
+// at what would have been put on the page.
+globalThis.__stHtml = [];
+
 globalThis.$ = globalThis.jQuery = new Proxy(inertRoot, {
   apply(_target, _thisArg, args) {
     if (typeof args[0] === 'function') globalThis.__stReadyHandlers.push(args[0]);
-    if (typeof args[0] === 'string' && args[0].startsWith('#')) return element(args[0]);
+    if (typeof args[0] === 'string') {
+      if (args[0].startsWith('#')) return element(args[0]);
+      if (args[0].includes('<')) globalThis.__stHtml.push(args[0]);
+    }
     return inertRoot;
   },
 });

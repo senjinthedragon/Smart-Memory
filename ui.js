@@ -150,6 +150,63 @@ function getSelectedCharacterName() {
   return getCurrentCharacterName();
 }
 
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/**
+ * Escapes a stored value for use in an HTML string, as text or inside a
+ * quoted attribute.
+ *
+ * Every stored value that goes into markup passes through this, the short
+ * ones too: a type, an id, an expiration. The parsers only ever write known
+ * values there, but session memories and session entities are part of the
+ * chat file, and chat files are shared and imported. What a file says a
+ * memory's type is cannot be trusted to be a type.
+ *
+ * @param {*} value
+ * @returns {string}
+ */
+export function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+}
+
+/**
+ * A memory's importance as a whole number from 1 to 3, whatever is stored.
+ * @param {{importance?: *}} mem
+ * @returns {number}
+ */
+export function importanceLevel(mem) {
+  const n = Math.round(Number(mem?.importance));
+  return Number.isFinite(n) ? Math.min(3, Math.max(1, n)) : 1;
+}
+
+/**
+ * Narrows a set of elements to those whose attribute holds exactly the given
+ * value. Used instead of building a selector from a stored id, which would
+ * need the id escaped for CSS.
+ * @param {JQuery} $elements
+ * @param {string} attribute
+ * @param {*} value
+ * @returns {JQuery}
+ */
+function findByAttr($elements, attribute, value) {
+  const wanted = String(value);
+  return $elements.filter((_, el) => $(el).attr(attribute) === wanted);
+}
+
+/**
+ * The "jump to source" button for a memory, or an empty string when the
+ * memory has no usable source range.
+ * @param {{source_messages?: Array}} mem
+ * @returns {string} HTML.
+ */
+function jumpToSourceButton(mem) {
+  const range = Array.isArray(mem.source_messages) ? mem.source_messages.at(-1) : null;
+  const start = Number(range?.[0]);
+  const end = Number(range?.[1]);
+  if (!Number.isInteger(start) || !Number.isInteger(end)) return '';
+  return `<button class="sm_jump_source menu_button" data-source-start="${start}" data-source-end="${end}" title="Jump to source message"><i class="fa-solid fa-arrow-up-right-from-square"></i></button>`;
+}
+
 // ---- Constants -----------------------------------------------------------
 
 // Tier colours use OKLCH for perceptual uniformity: 10 hues at 36-degree
@@ -801,22 +858,23 @@ export function updateSessionUI() {
       ? '<span class="sm_memory_retired_badge" title="This memory was superseded by a newer fact">retired</span>'
       : '';
     const supersededByLink = isRetired
-      ? `<button class="sm_superseded_by_link menu_button" data-superseded-by="${mem.superseded_by}" title="Jump to the memory that replaced this one">→ superseded by</button>`
+      ? `<button class="sm_superseded_by_link menu_button" data-superseded-by="${escapeHtml(mem.superseded_by)}" title="Jump to the memory that replaced this one">→ superseded by</button>`
       : '';
     const conflictBadge = hasConflict
       ? `<span class="sm_memory_conflict_badge" title="This memory conflicts with ${mem.contradicts.length} other ${mem.contradicts.length === 1 ? 'memory' : 'memories'} - run the continuity checker to review"><i class="fa-solid fa-triangle-exclamation"></i></span>`
       : '';
 
-    const importanceDots = '●'.repeat(mem.importance ?? 1);
-    const expiration = mem.expiration ?? 'session';
+    const importance = importanceLevel(mem);
+    const importanceDots = '●'.repeat(importance);
+    const expiration = escapeHtml(mem.expiration ?? 'session');
     const $item = $(`
-            <div class="sm_memory_item${retiredClass}" data-index="${idx}" data-memory-id="${mem.id || ''}" ${isRetired ? 'style="display:none"' : ''}>
-                <span class="sm_memory_type sm_type_${mem.type}">${mem.type}</span>
-                <span class="sm_memory_importance sm_importance_${mem.importance ?? 1}" title="Importance ${mem.importance ?? 1}/3">${importanceDots}</span>
+            <div class="sm_memory_item${retiredClass}" data-index="${idx}" data-memory-id="${escapeHtml(mem.id)}" ${isRetired ? 'style="display:none"' : ''}>
+                <span class="sm_memory_type sm_type_${escapeHtml(mem.type)}">${escapeHtml(mem.type)}</span>
+                <span class="sm_memory_importance sm_importance_${importance}" title="Importance ${importance}/3">${importanceDots}</span>
                 <span class="sm_memory_expiration sm_expiration_${expiration}" title="Expires: ${expiration}">${expiration}</span>
                 ${retiredBadge}${supersededByLink}${conflictBadge}
                 <span class="sm_memory_text">${$('<div>').text(mem.content).html()}</span>
-                ${Array.isArray(mem.source_messages) && mem.source_messages.length > 0 ? `<button class="sm_jump_source menu_button" data-source-start="${mem.source_messages[mem.source_messages.length - 1][0]}" data-source-end="${mem.source_messages[mem.source_messages.length - 1][1]}" title="Jump to source message"><i class="fa-solid fa-arrow-up-right-from-square"></i></button>` : ''}
+                ${jumpToSourceButton(mem)}
                 <button class="sm_edit_session_memory menu_button" data-index="${idx}" title="Edit this memory" ${isRetired ? 'style="display:none"' : ''}>
                     <i class="fa-solid fa-pencil"></i>
                 </button>
@@ -832,7 +890,7 @@ export function updateSessionUI() {
   $list.find('.sm_superseded_by_link').on('click', function () {
     const targetId = $(this).data('superseded-by');
     if (!targetId) return;
-    const $target = $list.find(`.sm_memory_item[data-memory-id="${targetId}"]`);
+    const $target = findByAttr($list.find('.sm_memory_item'), 'data-memory-id', targetId);
     if (!$target.length) return;
     // Ensure the target is visible - if it is also retired, make sure retired items are shown.
     if (!$target.is(':visible')) {
@@ -1249,9 +1307,9 @@ export function updateEntityPanel(characterName) {
     const safeName = $('<div>').text(entity.name).html();
 
     const $row = $(`
-      <div class="sm_entity_row" data-entity-id="${entity.id}" style="position:relative;">
-        <span class="sm_entity_type_badge sm_entity_type_${entity.type}" data-clickable title="Click to change type">
-          <i class="fa-solid ${icon}"></i> ${entity.type}
+      <div class="sm_entity_row" data-entity-id="${escapeHtml(entity.id)}" style="position:relative;">
+        <span class="sm_entity_type_badge sm_entity_type_${escapeHtml(entity.type)}" data-clickable title="Click to change type">
+          <i class="fa-solid ${icon}"></i> ${escapeHtml(entity.type)}
         </span>
         <span class="sm_entity_name">${safeName}</span>
         <span class="sm_entity_meta">${memCount} ${memCount === 1 ? 'memory' : 'memories'} &middot; last seen ${lastSeen}</span>
@@ -1574,8 +1632,8 @@ export function showEntityTimeline(entity, characterName) {
         <div class="sm_timeline_entry${isRetired ? ' sm_timeline_entry_retired' : ''}">
           <div class="sm_timeline_dot"></div>
           <div class="sm_timeline_body">
-            <span class="sm_timeline_when">${when}</span>
-            <span class="sm_memory_type sm_type_${mem.type}">${mem.type}</span>
+            <span class="sm_timeline_when">${escapeHtml(when)}</span>
+            <span class="sm_memory_type sm_type_${escapeHtml(mem.type)}">${escapeHtml(mem.type)}</span>
             ${isRetired ? '<span class="sm_memory_retired_badge">retired</span>' : ''}
             <span class="sm_timeline_text">${$('<div>').text(mem.content).html()}</span>
           </div>
@@ -1587,7 +1645,7 @@ export function showEntityTimeline(entity, characterName) {
   }
 
   // Insert the timeline after the entity row for this entity.
-  const $entityRow = $panel.find(`.sm_entity_row[data-entity-id="${entity.id}"]`);
+  const $entityRow = findByAttr($panel.find('.sm_entity_row'), 'data-entity-id', entity.id);
   if ($entityRow.length) {
     $entityRow.after($timeline);
   } else {
@@ -1641,26 +1699,27 @@ export function renderMemoriesList(memories, characterName) {
       ? '<span class="sm_memory_retired_badge" title="This memory was superseded by a newer fact">retired</span>'
       : '';
     const supersededByLink = isRetired
-      ? `<button class="sm_superseded_by_link menu_button" data-superseded-by="${mem.superseded_by}" title="Jump to the memory that replaced this one">→ superseded by</button>`
+      ? `<button class="sm_superseded_by_link menu_button" data-superseded-by="${escapeHtml(mem.superseded_by)}" title="Jump to the memory that replaced this one">→ superseded by</button>`
       : '';
     const conflictBadge = hasConflict
       ? `<span class="sm_memory_conflict_badge" title="This memory conflicts with ${mem.contradicts.length} other ${mem.contradicts.length === 1 ? 'memory' : 'memories'} - run the continuity checker to review"><i class="fa-solid fa-triangle-exclamation"></i></span>`
       : '';
 
-    const importanceDots = '●'.repeat(mem.importance ?? 1);
-    const expiration = mem.expiration ?? 'permanent';
+    const importance = importanceLevel(mem);
+    const importanceDots = '●'.repeat(importance);
+    const expiration = escapeHtml(mem.expiration ?? 'permanent');
     const $item = $(`
-            <div class="sm_memory_item${retiredClass}" data-index="${idx}" data-memory-id="${mem.id || ''}" ${isRetired ? 'style="display:none"' : ''}>
-                <span class="sm_memory_type sm_type_${mem.type}">${mem.type}</span>
-                <span class="sm_memory_importance sm_importance_${mem.importance ?? 1}" title="Importance ${mem.importance ?? 1}/3">${importanceDots}</span>
+            <div class="sm_memory_item${retiredClass}" data-index="${idx}" data-memory-id="${escapeHtml(mem.id)}" ${isRetired ? 'style="display:none"' : ''}>
+                <span class="sm_memory_type sm_type_${escapeHtml(mem.type)}">${escapeHtml(mem.type)}</span>
+                <span class="sm_memory_importance sm_importance_${importance}" title="Importance ${importance}/3">${importanceDots}</span>
                 <span class="sm_memory_expiration sm_expiration_${expiration}" title="Expires: ${expiration}">${expiration}</span>
                 ${retiredBadge}${supersededByLink}${conflictBadge}
                 <span class="sm_memory_text">${$('<div>').text(mem.content).html()}</span>
-                ${Array.isArray(mem.source_messages) && mem.source_messages.length > 0 && mem.source_chat_id === getContext().chatId ? `<button class="sm_jump_source menu_button" data-source-start="${mem.source_messages[mem.source_messages.length - 1][0]}" data-source-end="${mem.source_messages[mem.source_messages.length - 1][1]}" title="Jump to source message"><i class="fa-solid fa-arrow-up-right-from-square"></i></button>` : ''}
-                <button class="sm_edit_memory menu_button" data-memory-id="${mem.id || ''}" title="Edit this memory" ${isRetired ? 'style="display:none"' : ''}>
+                ${mem.source_chat_id === getContext().chatId ? jumpToSourceButton(mem) : ''}
+                <button class="sm_edit_memory menu_button" data-memory-id="${escapeHtml(mem.id)}" title="Edit this memory" ${isRetired ? 'style="display:none"' : ''}>
                     <i class="fa-solid fa-pencil"></i>
                 </button>
-                <button class="sm_delete_memory menu_button" data-memory-id="${mem.id || ''}" title="Delete this memory">
+                <button class="sm_delete_memory menu_button" data-memory-id="${escapeHtml(mem.id)}" title="Delete this memory">
                     <i class="fa-solid fa-trash-can"></i>
                 </button>
             </div>
@@ -1672,7 +1731,7 @@ export function renderMemoriesList(memories, characterName) {
   $list.find('.sm_superseded_by_link').on('click', function () {
     const targetId = $(this).data('superseded-by');
     if (!targetId) return;
-    const $target = $list.find(`.sm_memory_item[data-memory-id="${targetId}"]`);
+    const $target = findByAttr($list.find('.sm_memory_item'), 'data-memory-id', targetId);
     if (!$target.length) return;
     // Target is an active (non-retired) memory, so it should already be visible.
     // If it happens to be retired too, show retired entries first.

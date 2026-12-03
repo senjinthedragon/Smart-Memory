@@ -258,6 +258,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read-only requires, and still wrote scene history, the summary and the
   position the next pass starts from, then reported "Full catch-up extraction
   finished". It now refuses to start and says why.
+- **Stored fields were written into the panel without escaping.** Memory
+  text and names were escaped, but a memory's type, id, expiration and
+  "superseded by" link and an entity's type and id were inserted into the
+  panel's HTML as they were stored. Smart Memory itself only ever writes safe
+  values there, but session memories and session entities are part of the
+  chat file, so an imported chat file could carry markup that ran when the
+  panel was drawn. Every stored value is now escaped. A stored importance
+  outside 1 to 3 no longer stops the whole memory list from being drawn.
 
 ### Changed
 

@@ -65,6 +65,7 @@ export function resetHost(overrides = {}) {
   host.popup = null;
   host.popups = [];
   host.hidden = [];
+  globalThis.__stHtml.length = 0;
   Object.assign(host, overrides);
 }
 
@@ -118,6 +119,15 @@ export function resetChat(overrides = {}) {
 export async function startExtension() {
   const handlers = globalThis.__stReadyHandlers.splice(0);
   for (const fn of handlers) await fn();
+}
+
+/**
+ * Every piece of markup the extension has built with $('<...>') since the
+ * last reset, in order.
+ * @returns {string[]}
+ */
+export function builtHtml() {
+  return [...globalThis.__stHtml];
 }
 
 /**
