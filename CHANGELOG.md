@@ -328,6 +328,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   much the same wording were both removed. The copy with the same text is
   now the one that goes; similarity is only used when the arc was reworded
   after it was pinned.
+- **"Stop Testing" did not stop the model test on Ollama or OpenAI
+  Compatible sources.** It asked SillyTavern to stop, which does not reach a
+  memory model that is called directly. The button stayed on "Cancelling..."
+  until the running tier had finished by itself, and a roleplay reply that
+  was being written at that moment was stopped instead. The running call is
+  now aborted.
+- **The model test ignored the configured response lengths.** It used fixed
+  lengths, two of them shorter than the real defaults (session and state
+  ledger), so a model was judged under a tighter limit than it runs with.
 
 ### Changed
 

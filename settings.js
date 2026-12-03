@@ -45,7 +45,12 @@ import {
   SCENE_FALLBACK_MESSAGES,
   generateMemoryId,
 } from './constants.js';
-import { memory_sources, thinking_modes, fetchOllamaModels } from './generate.js';
+import {
+  memory_sources,
+  thinking_modes,
+  fetchOllamaModels,
+  abortCurrentMemoryGeneration,
+} from './generate.js';
 import { runCompaction, injectSummary, loadAndInjectSummary } from './compaction.js';
 import {
   extractAndStoreMemories,
@@ -940,7 +945,13 @@ export function bindSettingsUI(ctrl) {
     // If a test is already running, cancel it and give immediate feedback.
     if (modelTestRunning) {
       modelTestRunning = false;
-      stopGeneration();
+      // A memory model on Ollama or an OpenAI-compatible server is called by
+      // this extension directly: that call is aborted here. SillyTavern's
+      // stop only reaches calls made through the main API, and with another
+      // source it would stop a roleplay reply that is being written instead.
+      abortCurrentMemoryGeneration();
+      const source = extension_settings[MODULE_NAME].source ?? memory_sources.main;
+      if (source === memory_sources.main) stopGeneration();
       $btn
         .prop('disabled', true)
         .html('<i class="fa-solid fa-spinner fa-spin"></i> <span>Cancelling...</span>');

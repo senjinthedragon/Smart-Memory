@@ -33,6 +33,8 @@
  * STATE_TEST_MESSAGES        - messages for the state ledger scenario
  */
 
+import { extension_settings } from '../../../extensions.js';
+import { MODULE_NAME } from './constants.js';
 import { generateMemoryExtract } from './generate.js';
 import { smLog } from './logging.js';
 import {
@@ -312,7 +314,7 @@ const TIER_DEFS = [
       'Should contain lasting facts about characters, relationships, preferences, and ' +
       'significant events - who these people are, what binds them, what is at stake. ' +
       'A capable model typically finds 5 or more items in this scenario.',
-    responseLength: 600,
+    responseLength: (s) => s.longterm_response_length || 600,
     buildPrompt: (history) => buildExtractionPrompt(history, '', TEST_CHARACTERS[0]),
     parse: (response) => {
       const items = parseExtractionOutput(response || '');
@@ -329,7 +331,7 @@ const TIER_DEFS = [
       'Should contain scene details, revelations about the situation, and how things ' +
       'developed this session - the wayhouse location, the sighting, the timeline, ' +
       'what Cael committed to. A capable model typically finds 4 or more items in this scenario.',
-    responseLength: 400,
+    responseLength: (s) => s.session_response_length ?? 500,
     buildPrompt: (history) => buildSessionExtractionPrompt(history, '', ''),
     parse: (response) => {
       const items = parseSessionOutput(response || '');
@@ -349,7 +351,7 @@ const TIER_DEFS = [
       'Cael is deceiving his handler and will face consequences if discovered. None of these ' +
       'resolve in the conversation. A capable model finds 3-4 of these and does not output ' +
       'declarative facts about events that already happened.',
-    responseLength: 400,
+    responseLength: (s) => s.arcs_response_length ?? 400,
     buildPrompt: (history) => buildArcExtractionPrompt(history, ''),
     parse: (response) => {
       const { add } = parseArcOutput(response || '', []);
@@ -376,7 +378,7 @@ const TIER_DEFS = [
       'The Watch has no mention in the scene - no line should appear for them either. ' +
       'Any field value of "unknown", "none", or similar placeholder means the model is padding ' +
       'output rather than omitting unknowns - this indicates the model is unsuitable for state extraction.',
-    responseLength: 300,
+    responseLength: () => 400,
     buildPrompt: () => {
       const excerpt = STATE_TEST_MESSAGES.map((m) => `${m.name}: ${m.text}`).join('\n\n');
       return buildStateCardPrompt(excerpt, STATE_TEST_ENTITIES);
@@ -417,7 +419,7 @@ const TIER_DEFS = [
       'Fewer entries is acceptable as long as the tags are used correctly. ' +
       'A model that confuses [knows] with [hiding], or misses all entries of a type entirely, may not ' +
       'be suitable for Perspectives & Secrets.',
-    responseLength: 400,
+    responseLength: (s) => s.epistemic_response_length ?? 400,
     // Uses a different test scenario than the main tiers to exercise all five tags cleanly.
     buildPrompt: () => {
       const epistemicHistory = EPISTEMIC_TEST_MESSAGES.map((m) => `${m.name}: ${m.text}`).join(
@@ -481,7 +483,9 @@ export async function runModelTest(
       `[ModelTest] Prompt length for "${def.name}": ${prompt.length} chars (~${Math.round(prompt.length / 4)} tokens)`,
     );
     const response = await generateMemoryExtract(prompt, {
-      responseLength: def.responseLength,
+      // The length the real pass would allow, so the test judges the model
+      // under the settings it will run with.
+      responseLength: def.responseLength(extension_settings[MODULE_NAME]),
       onChunk,
       task: `test-${def.name}`,
     });
