@@ -315,6 +315,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cache: server stopped, URL wrong, model renamed, still "Connected". The
   test now always asks the server. Its failure message no longer assumes
   Ollama.
+- **A rejected embedding key or a wrong model name switched embeddings off
+  without a word.** Only a server that could not be reached at all raised a
+  warning. When the server answered with an error (no API key, a wrong key,
+  an unknown model), every pass quietly fell back to keyword matching and
+  nothing in the panel said so. Any failed embedding request now raises the
+  warning once, with the reason, and the notice at the top of the panel
+  shows after the pass that ran into it and disappears again once embeddings
+  work.
+- **The embedding connection test could not say what was wrong.** Every
+  failure got the same "No response" line. It now names the address it
+  asked and what came back: the server's own error text, that an API key is
+  missing or was not accepted, that the address is not an embeddings API,
+  or that the server could not be reached. It also says that embeddings
+  have a key field of their own, separate from the Memory LLM key, which is
+  the usual reason a hosted provider works for the memory model and not for
+  embeddings. On success it shows the vector size. Thanks to Blindabe and
+  techno156 for reporting the dead end.
+- **The embedding URL can be pasted in any form.** The base URL with or
+  without `/v1` already worked. The full address ending in `/embeddings`
+  (or `/api/embed` for Ollama) got the path added a second time and failed.
+  It is now used as it is, which also makes servers work whose embeddings
+  address is not under `/v1`. A URL without `http://` or `https://` is
+  refused with a message instead of being sent to SillyTavern's own server.
 - **Changing the embedding model mixed two models' vectors.** Vectors already
   cached from the old model were compared with new ones from the new model
   until the next chat switch. With different vector sizes that silently

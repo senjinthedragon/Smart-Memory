@@ -476,7 +476,11 @@ If you do not have an embedding model set up, Smart Memory falls back to keyword
 ollama pull nomic-embed-text
 ```
 
-**OpenAI Compatible:** Set the embedding source to "OpenAI Compatible", enter the base URL of your server, and type the model name it exposes for embeddings. Works with any server that implements the `/v1/embeddings` endpoint. If your server requires an API key, enter it in the API key field - it is stored in extension settings alongside other Smart Memory configuration.
+**OpenAI Compatible:** Set the embedding source to "OpenAI Compatible", paste the address of your server, and type the model name it exposes for embeddings. Works with any server that implements an OpenAI-style embeddings endpoint. The address can be the base URL, with or without `/v1`, or the full address ending in `/embeddings`. If your server requires an API key, enter it in the API key field - it is stored in extension settings alongside other Smart Memory configuration. This key is separate from the Memory LLM key: enter it here as well when both go to the same provider.
+
+**If it does not connect:** press **Test connection**. It names the address it asked and what came back: the server's own error text (a rejected key, an unknown model name), or that the server could not be reached at all. The request is sent by your browser, not by the SillyTavern server, so the address must be reachable from the device you are using, and the server must accept requests from a web page. Ollama only accepts pages it knows: when you open SillyTavern from another device, add that address to `OLLAMA_ORIGINS`.
+
+While embeddings fail, a notice at the top of the panel says so and Smart Memory uses keyword matching until a request succeeds again.
 
 ### Long-term Memory
 

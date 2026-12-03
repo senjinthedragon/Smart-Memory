@@ -31,6 +31,7 @@
  * for users who have not configured an embedding source.
  *
  * getEmbeddingBatch        - fetches vectors for multiple texts in one API call
+ * embeddingEndpoint        - the address an embedding request goes to, from the URL as the user typed it
  * cosineSimilarity         - re-exported from similarity.js for callers that import here
  * batchVerify              - compares candidates against existing memories; returns
  *                            passed (new), superseded (pattern-confirmed updates),
@@ -41,8 +42,9 @@
  * dropNearDuplicates       - settles the uncertain pairs without a model call: those
  *                            that scored as duplicates count as repeats
  * clearEmbeddingCache      - clears the in-session cache (call on chat change)
- * hasEmbeddingFailed       - returns true when an embedding call has failed this session
- * clearEmbeddingFailed     - resets the failure flag (call when the user re-enables or reconfigures)
+ * hasEmbeddingFailed       - returns true while embedding calls fail
+ * getEmbeddingFailure      - what went wrong with the last embedding call, in words for the user
+ * clearEmbeddingFailed     - forgets the failure (call when the user re-enables or reconfigures)
  * getHardwareProfile       - returns the active hardware profile ('a' or 'b')
  * saveEmbeddingApiKey - writes the API key to extension_settings
  * hasEmbeddingApiKey  - returns true when an API key is configured
@@ -65,22 +67,151 @@ const embeddingCache = new Map();
 // noise. The cache is emptied when any of the three changes.
 let embeddingCacheOrigin = '';
 
+// What went wrong with the last embedding request, in words for the user, or
+// null while requests succeed. The panel shows its notice while this is set
+// and the connection test prints it.
+let embeddingFailure = null;
+
 // Tracks whether the user has already been warned about an embedding failure
 // this session so we don't spam a toastr on every extraction pass.
 let embeddingWarnedThisSession = false;
+
+/**
+ * Returns the address an embedding request goes to.
+ *
+ * Providers show their address in different forms and users paste what they
+ * see: the bare server, the base ending in /v1, or the whole endpoint. A URL
+ * that already ends in the endpoint is used as it is, which also covers
+ * servers whose embeddings path is not under /v1.
+ *
+ * @param {object} settings - The extension settings (embedding_source, embedding_url).
+ * @returns {string}
+ */
+export function embeddingEndpoint(settings) {
+  const base = String(settings.embedding_url || 'http://localhost:11434')
+    .trim()
+    .replace(/\/+$/, '');
+  if ((settings.embedding_source ?? 'ollama') === 'openai_compatible') {
+    if (/\/embeddings$/i.test(base)) return base;
+    return /\/v1$/i.test(base) ? `${base}/embeddings` : `${base}/v1/embeddings`;
+  }
+  return /\/api\/embed$/i.test(base) ? base : `${base}/api/embed`;
+}
+
+/**
+ * Pulls the server's own explanation out of an error response. OpenAI-style
+ * servers answer { error: { message } }, Ollama answers { error: "..." }.
+ * @param {string} body - The response body as text.
+ * @returns {string} At most 200 characters, empty when there is nothing readable.
+ */
+function serverErrorText(body) {
+  let text = '';
+  try {
+    const data = JSON.parse(body);
+    const error = data?.error;
+    text = (typeof error === 'string' ? error : error?.message) || data?.message || '';
+  } catch {
+    // Not JSON: a short plain-text answer is worth showing, an HTML error page is not.
+    if (!/^\s*</.test(body)) text = body;
+  }
+  return String(text).replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+/**
+ * Asks the embedding server for the vectors of a list of texts.
+ * @param {object} settings - The extension settings.
+ * @param {string[]} texts
+ * @returns {Promise<Array>} One entry per text, in order; an entry the server left out is null.
+ * @throws {Error} With a message written for the user: what was asked, what came back, what to check.
+ */
+async function requestVectors(settings, texts) {
+  const openai = (settings.embedding_source ?? 'ollama') === 'openai_compatible';
+  const endpoint = embeddingEndpoint(settings);
+  // Without a scheme the browser would resolve the address against
+  // SillyTavern's own and report a 404 from the wrong server.
+  if (!/^https?:\/\//i.test(endpoint)) {
+    throw new Error('The embedding URL has to start with http:// or https://.');
+  }
+  const model = settings.embedding_model || 'nomic-embed-text';
+
+  const headers = { 'Content-Type': 'application/json' };
+  const apiKey = openai ? settings.embedding_api_key || '' : '';
+  if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+  const body = openai
+    ? { input: texts, model }
+    : {
+        input: texts,
+        model,
+        keep_alive: settings.embedding_keep ? -1 : undefined,
+        truncate: true,
+      };
+
+  let response;
+  try {
+    response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
+  } catch {
+    // The browser gives no reason for a failed request: a server that is
+    // down and one that refuses requests from a web page look the same.
+    // Ollama refuses pages it does not know, which is the usual cause when
+    // SillyTavern is opened from another device.
+    throw new Error(
+      openai
+        ? `Could not reach ${endpoint}. The server is not running, the address is wrong, or it does not accept requests from a browser.`
+        : `Could not reach ${endpoint}. Ollama is not running, the address is wrong, or Ollama does not accept requests from the address you open SillyTavern with (that is set with OLLAMA_ORIGINS).`,
+    );
+  }
+
+  if (!response.ok) {
+    let raw = '';
+    try {
+      raw = await response.text();
+    } catch {
+      // No readable body: the status alone is reported.
+    }
+    const said = serverErrorText(raw);
+    let check = 'Check the URL and the model name.';
+    if (openai && (response.status === 401 || response.status === 403)) {
+      check = apiKey
+        ? 'The server did not accept the API key.'
+        : 'The server wants an API key. Embeddings have a key field of their own: the Memory LLM key is not used here.';
+    } else if (response.status === 429) {
+      check = 'The provider is limiting requests or the account is out of credit.';
+    } else if (response.status >= 500) {
+      check = 'The server itself failed. Its log will say more.';
+    }
+    throw new Error(
+      `${endpoint} answered with error ${response.status}${said ? ` ("${said}")` : ''}. ${check}`,
+    );
+  }
+
+  const data = await response.json().catch(() => null);
+  const vectors = openai
+    ? Array.isArray(data?.data) && data.data.map((entry) => entry?.embedding ?? null)
+    : data?.embeddings;
+  if (!Array.isArray(vectors) || !vectors.some((v) => Array.isArray(v) && v.length > 0)) {
+    throw new Error(
+      `${endpoint} answered, but not with embeddings. Check that the URL is the address of an embeddings API and that "${model}" is an embedding model.`,
+    );
+  }
+  return vectors;
+}
 
 /**
  * Fetches embedding vectors for a list of texts in a single API call.
  * Texts already in the cache are not re-fetched. Returns a Map from
  * normalized text to vector. Any text that fails (bad response, network
  * error) will be absent from the returned Map - callers fall back to Jaccard.
+ * A failed request is remembered (getEmbeddingFailure) and announced once per
+ * session, with the reason.
  * @param {string[]} texts
  * @param {object} [options]
  * @param {boolean} [options.fresh=false] - Ask the server even for texts that are cached. For the
  *   connection test, which would otherwise report success from the cache with the server down.
+ * @param {boolean} [options.quiet=false] - No toast on failure. For the connection test, which
+ *   prints the reason next to its button.
  * @returns {Promise<Map<string, number[]>>}
  */
-export async function getEmbeddingBatch(texts, { fresh = false } = {}) {
+export async function getEmbeddingBatch(texts, { fresh = false, quiet = false } = {}) {
   const settings = extension_settings[MODULE_NAME];
   const result = new Map();
 
@@ -111,66 +242,32 @@ export async function getEmbeddingBatch(texts, { fresh = false } = {}) {
 
   if (uncached.length === 0) return result;
 
-  const baseUrl = (settings.embedding_url || 'http://localhost:11434')
-    .replace(/\/$/, '')
-    .replace(/\/v1$/, '');
-  const model = settings.embedding_model || 'nomic-embed-text';
-  const keep = settings.embedding_keep ?? false;
-  const source = settings.embedding_source ?? 'ollama';
-
+  let vectors;
   try {
-    let vectors;
-    if (source === 'openai_compatible') {
-      // OpenAI-compatible endpoint: /v1/embeddings
-      // Response shape: { data: [{ embedding: [...] }, ...] }
-      const headers = { 'Content-Type': 'application/json' };
-      const apiKey = settings.embedding_api_key || '';
-      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-      const response = await fetch(`${baseUrl}/v1/embeddings`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ input: uncached, model }),
-      });
-      if (!response.ok) return result;
-      const data = await response.json();
-      if (!Array.isArray(data?.data)) return result;
-      vectors = data.data.map((entry) => entry?.embedding ?? null);
-    } else {
-      // Ollama endpoint: /api/embed
-      // Response shape: { embeddings: [[...], ...] }
-      const response = await fetch(`${baseUrl}/api/embed`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          input: uncached,
-          model,
-          keep_alive: keep ? -1 : undefined,
-          truncate: true,
-        }),
-      });
-      if (!response.ok) return result;
-      const data = await response.json();
-      if (!Array.isArray(data?.embeddings)) return result;
-      vectors = data.embeddings;
-    }
-
-    for (let i = 0; i < uncached.length; i++) {
-      const vector = vectors[i];
-      if (Array.isArray(vector) && vector.length > 0) {
-        embeddingCache.set(uncached[i], vector);
-        result.set(uncached[i], vector);
-      }
-    }
-  } catch {
-    // Network error, model not found, server not running - callers fall back to Jaccard.
-    // Warn once per session so the user knows deduplication quality is degraded.
-    if (!embeddingWarnedThisSession) {
+    vectors = await requestVectors(settings, uncached);
+  } catch (err) {
+    // Callers fall back to Jaccard. A rejected key or an unknown model is
+    // reported like an unreachable server: either way deduplication runs on
+    // word overlap until it is fixed, and the user should know.
+    embeddingFailure = err.message;
+    if (!quiet && !embeddingWarnedThisSession) {
       embeddingWarnedThisSession = true;
       toastr?.warning(
-        'Embedding model unreachable - falling back to keyword matching. Check your embedding URL and model name.',
+        `Embeddings are not working, falling back to keyword matching. ${err.message}`,
         'Smart Memory',
-        { timeOut: 8000 },
+        // The reason can quote the server's answer.
+        { timeOut: 12000, escapeHtml: true },
       );
+    }
+    return result;
+  }
+  embeddingFailure = null;
+
+  for (let i = 0; i < uncached.length; i++) {
+    const vector = vectors[i];
+    if (Array.isArray(vector) && vector.length > 0) {
+      embeddingCache.set(uncached[i], vector);
+      result.set(uncached[i], vector);
     }
   }
 
@@ -201,20 +298,31 @@ export function hasEmbeddingApiKey() {
 }
 
 /**
- * Returns true if an embedding API call has failed at least once this session.
- * Used by the UI to show a persistent warning when embeddings are silently
- * falling back to keyword matching.
+ * Returns true while embedding calls fail: the last one did not come back
+ * with vectors. Used by the UI to show a persistent warning when embeddings
+ * are falling back to keyword matching.
  * @returns {boolean}
  */
 export function hasEmbeddingFailed() {
-  return embeddingWarnedThisSession;
+  return embeddingFailure !== null;
 }
 
 /**
- * Resets the embedding failure flag. Call when the user re-enables embeddings
- * or changes the URL/model so the next call gets a fresh chance.
+ * Returns what went wrong with the last embedding call: what was asked, what
+ * the server answered and what to check.
+ * @returns {string|null} Null while embedding calls succeed.
+ */
+export function getEmbeddingFailure() {
+  return embeddingFailure;
+}
+
+/**
+ * Forgets the embedding failure. Call when the user re-enables embeddings
+ * or changes the URL/model so the next call gets a fresh chance, and is
+ * announced again if it fails too.
  */
 export function clearEmbeddingFailed() {
+  embeddingFailure = null;
   embeddingWarnedThisSession = false;
 }
 

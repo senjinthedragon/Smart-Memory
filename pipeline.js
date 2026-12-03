@@ -103,6 +103,7 @@ import {
 import {
   setStatusMessage,
   updateTokenDisplay,
+  updateEmbeddingNotice,
   setContinuityBadge,
   showContinuityResult,
   showQueuedRepair,
@@ -445,6 +446,8 @@ export async function runExtractionPass({
     updateEntityPanel(panelCharacter, PASS_REFRESH);
     if (refreshInjections) maybeInjectUnified();
     updateTokenDisplay();
+    // The pass is where embeddings are used: the notice follows what it found.
+    updateEmbeddingNotice();
     return { stored, completed: true, failed };
   } catch (err) {
     if (err !== CHAT_SWITCHED) throw err;

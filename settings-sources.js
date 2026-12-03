@@ -40,6 +40,7 @@ import {
   getHardwareProfile,
   getEmbeddingBatch,
   clearEmbeddingFailed,
+  getEmbeddingFailure,
   saveEmbeddingApiKey,
   hasEmbeddingApiKey,
 } from './embeddings.js';
@@ -506,24 +507,27 @@ export function bindEmbeddings(s) {
     $result.text('Testing...');
     try {
       // Fresh: a vector cached by an earlier test would report "Connected"
-      // with the server stopped or the model renamed.
-      const map = await getEmbeddingBatch(['smart memory test'], { fresh: true });
-      if (map.size > 0) {
-        $result.html('<span style="color: var(--green, #5a8)">Connected</span>');
+      // with the server stopped or the model renamed. Quiet: the reason is
+      // printed here, a toast would say it twice.
+      const map = await getEmbeddingBatch(['smart memory test'], { fresh: true, quiet: true });
+      const vector = map.values().next().value;
+      const $line = $('<span>');
+      if (vector) {
+        $line.css('color', 'var(--green, #5a8)').text(`Connected (${vector.length} dimensions)`);
+        // A later failure is announced again.
         clearEmbeddingFailed();
-        updateEmbeddingNotice();
       } else {
-        // getEmbeddingBatch reports an unreachable server and a wrong model
-        // name the same way: with nothing.
-        $result.html(
-          '<span style="color: var(--warning, #ca6)">No response - check that the embedding server is running, and the URL and model name</span>',
-        );
+        // .text(): the reason can quote the server's answer.
+        $line
+          .css('color', 'var(--warning, #ca6)')
+          .text(getEmbeddingFailure() ?? 'No answer. Embeddings are switched off.');
       }
-    } catch {
-      $result.html(
-        '<span style="color: var(--warning, #ca6)">Connection failed - check the embedding server and URL</span>',
-      );
+      $result.empty().append($line);
+    } catch (err) {
+      $result.text(`The test itself failed: ${err.message}`);
     } finally {
+      // Shown while embeddings fail, hidden again once a test succeeds.
+      updateEmbeddingNotice();
       $btn.prop('disabled', false);
     }
   });
