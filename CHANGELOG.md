@@ -220,6 +220,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when there was nothing to summarize.
 - **The "busy" message blamed Memorize Chat** for every kind of running job.
   It now says a memory pass is running when that is what is in the way.
+- **Some settings could not be kept.** Three old fixes for outdated defaults
+  ran on every load instead of once: a Story Arcs budget of 400 (or 200)
+  went back to 700, a summary length of 1500 went back to 2000, and the old
+  bracketed injection templates were rewritten, each time SillyTavern was
+  reloaded. Settings now carry a version and each of these runs once.
+- **On a first run, stored characters leaked into the built-in defaults.**
+  The empty character store handed to a new installation was the defaults
+  object itself, so until the next reload everything saved for a character
+  was also written into the defaults.
 
 ### Changed
 

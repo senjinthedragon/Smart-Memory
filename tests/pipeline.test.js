@@ -66,8 +66,6 @@ async function openChat(lines, settings = {}, hostOverrides = {}) {
     longterm_extract_every: 1,
     ...settings,
   });
-  // No stored character data from an earlier test.
-  s.characters = {};
   host.chat = makeChat(lines);
   host.chatMetadata = {};
   await eventSource.emit('CHAT_CHANGED');

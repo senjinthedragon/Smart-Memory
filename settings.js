@@ -21,7 +21,7 @@
  * Settings management: default values, settings migration, and UI binding.
  *
  * defaultSettings  - canonical default values for all extension_settings keys
- * loadSettings     - merges defaults + runs field migrations on startup
+ * loadSettings     - runs the settings migrations that are due, then fills missing keys with defaults
  * bindSettingsUI   - wires all settings panel controls; takes a ctrl object
  *                    with the few index.js functions it needs, so this module
  *                    never imports from index.js. Shared flags come from
@@ -366,67 +366,82 @@ function applySettingsMode(mode) {
 
 // ---- Settings loading and migration -------------------------------------
 
+// One function per settings version, oldest first. Entry N takes stored
+// settings from version N to N + 1 and runs once: loadSettings records the
+// version reached in `settings_version`. A step sees the settings as they
+// were stored, before missing keys are filled with defaults, so it can tell
+// "never set" from "set to the default". Never remove or reorder a step;
+// add new ones at the end.
+const SETTINGS_MIGRATIONS = [
+  // 0 -> 1: the fixes that used to be applied on every load, before settings
+  // had a version. Each compares against an old default, so running them
+  // forever meant a user could never choose that value again.
+  (s) => {
+    // Old bracket-wrapped template defaults become plain text. Bracket
+    // notation in injections bleeds into RP output - the model mimics it.
+    const templates = {
+      compaction_template: {
+        from: '[Story so far:\n{{summary}}]',
+        to: 'Story so far:\n{{summary}}',
+      },
+      longterm_template: {
+        from: '[Memories from previous conversations:\n{{memories}}]',
+        to: 'Memories from previous conversations:\n{{memories}}',
+      },
+      session_template: {
+        from: '[Details from this session:\n{{session}}]',
+        to: 'Details from this session:\n{{session}}',
+      },
+    };
+    for (const [key, { from, to }] of Object.entries(templates)) {
+      if (s[key] === from) s[key] = to;
+    }
+
+    // 1500 tokens was too tight for a 9-section summary, causing truncated output.
+    if (s.compaction_response_length === 1500) s.compaction_response_length = 2000;
+
+    // 400 was too tight once the adaptive budget applies a 0.8x multiplier
+    // during intimate scenes, dropping the oldest arc from injection. 200 is
+    // the pre-1.3.0 default.
+    if (s.arcs_inject_budget === 200 || s.arcs_inject_budget === 400) s.arcs_inject_budget = 700;
+
+    // longterm_consolidate -> consolidation_enabled (now controls both tiers).
+    // If a user had explicitly disabled long-term consolidation, carry that
+    // intent forward.
+    if (Object.hasOwn(s, 'longterm_consolidate') && !Object.hasOwn(s, 'consolidation_enabled')) {
+      s.consolidation_enabled = s.longterm_consolidate;
+    }
+  },
+];
+
 /**
- * Merges defaultSettings into extension_settings for any missing keys.
- * Preserves existing values so user configuration is not overwritten on update.
+ * Prepares the stored settings for use: brings settings saved by an older
+ * version up to date, then fills every key that is missing with its default.
+ * Called once at startup.
  */
 export function loadSettings() {
   if (!extension_settings[MODULE_NAME]) {
     extension_settings[MODULE_NAME] = {};
   }
+  const s = extension_settings[MODULE_NAME];
+
+  // Settings from before versioning have no version and get every step.
+  const storedVersion = Number.isInteger(s.settings_version) ? s.settings_version : 0;
+  for (let version = storedVersion; version < SETTINGS_MIGRATIONS.length; version++) {
+    SETTINGS_MIGRATIONS[version](s);
+  }
+
+  // A default that is an object is copied. Handing out the default itself
+  // would make the stored settings and defaultSettings one and the same
+  // object, and every character saved on a first run would end up in the
+  // defaults.
   for (const [key, value] of Object.entries(defaultSettings)) {
-    if (extension_settings[MODULE_NAME][key] === undefined) {
-      extension_settings[MODULE_NAME][key] = value;
-    }
+    if (s[key] === undefined) s[key] = structuredClone(value);
   }
 
-  // Migration: replace old bracket-wrapped template defaults with plain-text equivalents.
-  // Only affects users who never customized these fields (exact match on the old default).
-  // Bracket notation in injections bleeds into RP output - the model mimics it.
-  const TEMPLATE_MIGRATIONS = {
-    compaction_template: {
-      from: '[Story so far:\n{{summary}}]',
-      to: 'Story so far:\n{{summary}}',
-    },
-    longterm_template: {
-      from: '[Memories from previous conversations:\n{{memories}}]',
-      to: 'Memories from previous conversations:\n{{memories}}',
-    },
-    session_template: {
-      from: '[Details from this session:\n{{session}}]',
-      to: 'Details from this session:\n{{session}}',
-    },
-  };
-  for (const [key, migration] of Object.entries(TEMPLATE_MIGRATIONS)) {
-    if (extension_settings[MODULE_NAME][key] === migration.from) {
-      extension_settings[MODULE_NAME][key] = migration.to;
-    }
-  }
-
-  // Migration: raise compaction response length from 1500 to 2000.
-  // 1500 tokens was too tight for a 9-section summary, causing truncated output.
-  if (extension_settings[MODULE_NAME].compaction_response_length === 1500) {
-    extension_settings[MODULE_NAME].compaction_response_length = 2000;
-  }
-
-  // Migration: raise arc injection budget to 700.
-  // 400 was too tight once the adaptive budget applies a 0.8x multiplier during intimate
-  // scenes, dropping the oldest arc from injection. 200 is the pre-1.3.0 default.
-  if (
-    extension_settings[MODULE_NAME].arcs_inject_budget === 200 ||
-    extension_settings[MODULE_NAME].arcs_inject_budget === 400
-  ) {
-    extension_settings[MODULE_NAME].arcs_inject_budget = 700;
-  }
-
-  // Migration: longterm_consolidate -> consolidation_enabled (now controls both tiers).
-  // If a user had explicitly disabled long-term consolidation, carry that intent forward.
-  if (
-    Object.prototype.hasOwnProperty.call(extension_settings[MODULE_NAME], 'longterm_consolidate') &&
-    !Object.prototype.hasOwnProperty.call(extension_settings[MODULE_NAME], 'consolidation_enabled')
-  ) {
-    extension_settings[MODULE_NAME].consolidation_enabled =
-      extension_settings[MODULE_NAME].longterm_consolidate;
+  if (s.settings_version !== SETTINGS_MIGRATIONS.length) {
+    s.settings_version = SETTINGS_MIGRATIONS.length;
+    saveSettingsDebounced();
   }
 }
 
