@@ -17,6 +17,8 @@ import { MODULE_NAME, META_KEY, PROMPT_KEY_LONG, PROMPT_KEY_UNIFIED } from '../c
 import { defaultSettings } from '../settings.js';
 import { loadCharacterMemories } from '../longterm.js';
 import { SlashCommandParser } from './st-stub/slash-commands/SlashCommandParser.js';
+import { state, getChatCharacters } from '../pipeline-state.js';
+import { runMemorizeChat, cancelMemorizeChat, isMemorizeRunning } from '../memorize.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -403,4 +405,122 @@ test('/sm-extract in a group chat covers every member', async () => {
   assert.equal(tasks(calls).filter((t) => t === 'longterm').length, 2);
   assert.ok(loadCharacterMemories('Finn').some((m) => m.content.includes('carves wood')));
   assert.ok(loadCharacterMemories('Elara').some((m) => m.content.includes('burn scar')));
+});
+
+// ---- Memorize Chat ---------------------------------------------------------
+
+/** A long chat of short exchanges: 43 settled messages, which is three chunks. */
+function longChat() {
+  const lines = [];
+  for (let n = 1; n <= 22; n++) {
+    lines.push(`Question number ${n} about the forge.`, `"Answer number ${n}," Elara says.`);
+  }
+  return lines;
+}
+
+test('Memorize Chat reads the chat in chunks and writes profiles once at the end', async () => {
+  await openChat(longChat(), { compaction_enabled: false });
+  const calls = scriptedModel(ANSWERS);
+
+  const result = await runMemorizeChat('Elara', getChatCharacters());
+
+  assert.equal(result, 'completed');
+  const all = tasks(calls);
+  assert.equal(all.filter((t) => t === 'session').length, 3, 'one session call per chunk');
+  assert.equal(all.filter((t) => t === 'longterm').length, 3, 'one long-term call per chunk');
+  assert.equal(all.filter((t) => t === 'arcs').length, 3, 'one arc call per chunk');
+  assert.equal(all.filter((t) => t === 'profiles').length, 1, 'profiles once, at the end');
+  assert.equal(all.at(-1), 'profiles');
+  // Every settled message was read exactly once: the chunks do not overlap.
+  const sessionPrompts = calls.filter((c) => c.task === 'session').map((c) => c.prompt);
+  for (let n = 1; n <= 21; n++) {
+    const holders = sessionPrompts.filter((p) => p.includes(`Question number ${n} about`));
+    assert.equal(holders.length, 1, `question ${n} is in one chunk`);
+  }
+  // The automatic pass continues after the last settled message.
+  assert.equal(host.chatMetadata[META_KEY].lastExtractCutoff, host.chat.length - 1);
+  assert.equal(loadCharacterMemories('Elara').length, 2);
+  assert.equal(isMemorizeRunning(), false);
+  assert.equal(state.extractionRunning, false);
+});
+
+test('Memorize Chat: Cancel stops at once and the interrupted chunk is not counted', async () => {
+  await openChat(longChat(), { compaction_enabled: false });
+  let sessionCalls = 0;
+  const calls = scriptedModel({
+    ...ANSWERS,
+    session: () => {
+      // Cancel arrives while the second chunk's first call is running.
+      if (++sessionCalls === 2) cancelMemorizeChat();
+      return ANSWERS.session;
+    },
+  });
+
+  const result = await runMemorizeChat('Elara', getChatCharacters());
+
+  assert.equal(result, 'cancelled');
+  assert.equal(tasks(calls).at(-1), 'session', 'no model call after the one that was cancelled');
+  // Only the first chunk (20 messages) counts as processed.
+  assert.equal(host.chatMetadata[META_KEY].lastExtractCutoff, 20);
+  assert.equal(state.extractionRunning, false);
+});
+
+test('Memorize Chat: leaving the chat ends the run and leaves the new chat alone', async () => {
+  await openChat(longChat(), { compaction_enabled: false });
+  const calls = scriptedModel({
+    ...ANSWERS,
+    longterm: async () => {
+      host.chatId = 'chat-2';
+      host.name2 = 'Finn';
+      host.chat = makeChat(['Different chat.', 'Different reply.']);
+      host.chatMetadata = {};
+      await eventSource.emit('CHAT_CHANGED');
+      await sleep(130);
+      return ANSWERS.longterm;
+    },
+  });
+
+  const result = await runMemorizeChat('Elara', getChatCharacters());
+
+  assert.equal(result, 'left');
+  assert.ok(!tasks(calls).includes('arcs'), 'no further tier ran');
+  assert.equal(host.chatMetadata[META_KEY]?.lastExtractCutoff, undefined);
+  assert.equal(host.chatMetadata[META_KEY]?.sceneHistory, undefined);
+  assert.ok(!(host.prompts[PROMPT_KEY_LONG]?.value ?? '').includes('burn scar'));
+  assert.equal(isMemorizeRunning(), false);
+});
+
+test('Memorize Chat in a group extracts long-term memories for every member', async () => {
+  await openChat(
+    [
+      'Tell me about the Ashwood, both of you.',
+      ['Elara', '"Ships went in and did not come back."'],
+      ['Finn', '"My father carved the markers along its edge."'],
+      'Go on.',
+      ['Elara', '"There is little more to tell."'],
+      ['Finn', '"There is plenty more."'],
+    ],
+    { compaction_enabled: false },
+    GROUP,
+  );
+  const calls = scriptedModel({
+    ...ANSWERS,
+    longterm: (prompt) =>
+      prompt.includes('ACTIVE CHARACTER FOR THIS MEMORY STORE: Finn')
+        ? '[fact:2:permanent:entity=Finn/character] Finn carves wood like his father did.'
+        : ANSWERS.longterm,
+  });
+
+  const result = await runMemorizeChat('Elara', getChatCharacters());
+
+  assert.equal(result, 'completed');
+  assert.equal(tasks(calls).filter((t) => t === 'longterm').length, 2);
+  assert.ok(loadCharacterMemories('Finn').some((m) => m.content.includes('carves wood')));
+  assert.ok(loadCharacterMemories('Elara').some((m) => m.content.includes('burn scar')));
+  // Each member only read their own replies and the user's messages.
+  const finnPrompt = calls.find(
+    (c) => c.task === 'longterm' && c.prompt.includes('MEMORY STORE: Finn'),
+  ).prompt;
+  assert.ok(finnPrompt.includes('My father carved the markers'));
+  assert.ok(!finnPrompt.includes('Ships went in and did not come back'));
 });

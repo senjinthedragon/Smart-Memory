@@ -180,7 +180,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   consolidation, profile and injection code run under `npm test` with a
   scripted model, and lets whole turns be played through the real event
   handlers: solo turns, swipes, deletions, scene breaks, chat switches in
-  the middle of a pass, group rounds. Nothing changes for users. It guards
+  the middle of a pass, group rounds, `/sm-extract` and Memorize Chat with
+  Cancel and a chat switch. Nothing changes for users. It guards
   the fixes in this release and the restructuring.
 - **Solo and group chats run the same pipeline.** The work done after a
   reply (summary update, scene detection, the extraction pass, profile
@@ -190,6 +191,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   group memory counts come from. There is now one pipeline in
   `pipeline.js`, driven by a list of the characters who replied, and
   `index.js` is down from 2300 lines to about 1000.
+- **Memorize Chat uses the same extraction pass as live play.** It had a
+  copy of its own, which is how it came to miss fixes made to the live
+  path. Each chunk now goes through the shared pass. In a group chat that
+  means resolved story arcs are recorded for the group, as they are during
+  play. Long-term consolidation after a chunk is skipped when the chunk
+  added nothing. After a Cancel, the position that live play continues
+  from is the end of the last finished chunk; it used to stop one message
+  short when a chunk ended on a reply. The code moved out of `settings.js`
+  into `memorize.js`.
 - **The automatic continuity check shows its findings in group chats.**
   On Profile B the check after each round only updated the badge in the
   panel header. It now fills the result box with the contradictions it
