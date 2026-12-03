@@ -99,15 +99,7 @@ import {
 } from './arcs.js';
 import { loadCanon } from './canon.js';
 import { loadProfiles } from './profiles.js';
-import {
-  loadCharacterEntityRegistry,
-  loadSessionEntityRegistry,
-  saveCharacterEntityRegistry,
-  saveSessionEntityRegistry,
-  setEntityType,
-  deleteEntityById,
-  mergeEntitiesById,
-} from './graph-migration.js';
+import { listEntities, retypeEntity, deleteEntity, mergeEntities } from './entities.js';
 import { getUnifiedTierBreakdown } from './unified-inject.js';
 import { hasEmbeddingFailed } from './embeddings.js';
 import {
@@ -127,7 +119,6 @@ import {
   getStateCard,
   setStateCard,
   deleteStateCard,
-  migrateStateLedgerKey,
   isStateLedgerEnabled,
   injectStateLedger,
   STATE_CARD_FIELDS,
@@ -1224,34 +1215,9 @@ export function updateEntityPanel(characterName) {
   const $panel = $('#sm_entity_panel');
   $panel.empty();
 
-  const ltEntities = characterName ? loadCharacterEntityRegistry(characterName) : [];
-  const sessionEntities = loadSessionEntityRegistry();
-
-  // Merge by canonical name + type (case-insensitive) rather than by UUID.
-  // The lt and session registries are independent stores with separate UUIDs,
-  // so the same named entity (e.g. "Senjin") will have different ids in each.
-  // Keying by name|type avoids collisions when two distinct entities share a
-  // name but differ by type (e.g. a place "Hollow" vs. a character "Hollow").
-  const byName = new Map();
-  for (const e of ltEntities) {
-    const key = `${e.name.toLowerCase().trim()}|${e.type ?? 'unknown'}`;
-    byName.set(key, { ...e, memory_ids: [...(e.memory_ids ?? [])] });
-  }
-  for (const e of sessionEntities) {
-    const key = `${e.name.toLowerCase().trim()}|${e.type ?? 'unknown'}`;
-    if (byName.has(key)) {
-      // Merge memory_ids and update last_seen.
-      const merged = byName.get(key);
-      for (const id of e.memory_ids ?? []) {
-        if (!merged.memory_ids.includes(id)) merged.memory_ids.push(id);
-      }
-      merged.last_seen = Math.max(merged.last_seen ?? 0, e.last_seen ?? 0);
-    } else {
-      byName.set(key, { ...e, memory_ids: [...(e.memory_ids ?? [])] });
-    }
-  }
-
-  const entities = [...byName.values()].sort((a, b) => (b.last_seen ?? 0) - (a.last_seen ?? 0));
+  // One row per name and type. The same entity usually exists in both the
+  // long-term and the session registry, under a different id in each.
+  const entities = listEntities(characterName);
 
   if (entities.length === 0) {
     $panel.append('<span class="sm-muted">No entities extracted yet.</span>');
@@ -1269,16 +1235,11 @@ export function updateEntityPanel(characterName) {
 
   const ENTITY_TYPES = ['character', 'place', 'object', 'faction', 'concept', 'unknown'];
 
-  // Helper: persist type or merge changes across both registries, then re-render.
-  const persistAndRefresh = async () => {
-    if (characterName) {
-      const lt = loadCharacterEntityRegistry(characterName);
-      saveCharacterEntityRegistry(characterName, lt);
-      saveSettingsDebounced();
-    }
-    const session = loadSessionEntityRegistry();
-    await saveSessionEntityRegistry(session);
+  // After an entity changed: draw the panel again. The state ledger in the
+  // prompt was refreshed by the operation, so the token bar is redrawn too.
+  const refresh = () => {
     updateEntityPanel(characterName);
+    updateTokenDisplay();
   };
 
   for (const entity of entities) {
@@ -1320,13 +1281,8 @@ export function updateEntityPanel(characterName) {
         $opt.on('click', async (ev) => {
           ev.stopPropagation();
           $picker.remove();
-          const ltReg = characterName ? loadCharacterEntityRegistry(characterName) : [];
-          const sessReg = loadSessionEntityRegistry();
-          setEntityType(entity.id, t, ltReg);
-          setEntityType(entity.id, t, sessReg);
-          // Migrate state card to the new key so it stays coupled to the entity.
-          if (t !== entity.type) await migrateStateLedgerKey(entity.name, entity.type, t);
-          await persistAndRefresh();
+          await retypeEntity(characterName, entity, t);
+          refresh();
         });
         $picker.append($opt);
       }
@@ -1395,23 +1351,8 @@ export function updateEntityPanel(characterName) {
 
             const doMerge = async (keepSrc) => {
               closeModal();
-              const ltReg = characterName ? loadCharacterEntityRegistry(characterName) : [];
-              const ltMems = characterName ? loadCharacterMemories(characterName) : [];
-              const sessReg = loadSessionEntityRegistry();
-              const sessMems = loadSessionMemories();
-              mergeEntitiesById(entity.id, target.id, ltReg, ltMems, sessReg, sessMems);
-              if (characterName) {
-                saveCharacterEntityRegistry(characterName, ltReg);
-                saveCharacterMemories(characterName, ltMems);
-              }
-              await saveSessionEntityRegistry(sessReg);
-              await saveSessionMemories(sessMems);
-              // Discard the loser card, copy the winner card to the surviving key.
-              await deleteStateCard(entity.name, entity.type);
-              await deleteStateCard(target.name, target.type);
-              const winnerFields = keepSrc ? srcCard : dstCard;
-              await setStateCard(target.name, target.type, winnerFields);
-              await persistAndRefresh();
+              await mergeEntities(characterName, entity, target, keepSrc ? 'source' : 'target');
+              refresh();
             };
 
             $modal.find('.sm_state_keep_src').on('click', () => doMerge(true));
@@ -1422,23 +1363,10 @@ export function updateEntityPanel(characterName) {
             return;
           }
 
-          const ltReg = characterName ? loadCharacterEntityRegistry(characterName) : [];
-          const ltMems = characterName ? loadCharacterMemories(characterName) : [];
-          const sessReg = loadSessionEntityRegistry();
-          const sessMems = loadSessionMemories();
-          mergeEntitiesById(entity.id, target.id, ltReg, ltMems, sessReg, sessMems);
-          if (characterName) {
-            saveCharacterEntityRegistry(characterName, ltReg);
-            saveCharacterMemories(characterName, ltMems);
-          }
-          await saveSessionEntityRegistry(sessReg);
-          await saveSessionMemories(sessMems);
-          // If only the source had a card, copy it to the surviving (target) key.
-          if (srcCard) {
-            await deleteStateCard(entity.name, entity.type);
-            await setStateCard(target.name, target.type, srcCard);
-          }
-          await persistAndRefresh();
+          // With one card, or with the ledger switched off, the target's
+          // card is kept, or the source's when the target has none.
+          await mergeEntities(characterName, entity, target);
+          refresh();
         });
         $picker.append($opt);
       }
@@ -1463,21 +1391,8 @@ export function updateEntityPanel(characterName) {
       $panel.find('.sm_entity_type_picker').remove();
 
       const doDelete = async () => {
-        const ltReg = characterName ? loadCharacterEntityRegistry(characterName) : [];
-        const ltMems = characterName ? loadCharacterMemories(characterName) : [];
-        const sessReg = loadSessionEntityRegistry();
-        const sessMems = loadSessionMemories();
-        deleteEntityById(entity.id, ltReg, ltMems);
-        deleteEntityById(entity.id, sessReg, sessMems);
-        if (characterName) {
-          saveCharacterEntityRegistry(characterName, ltReg);
-          saveCharacterMemories(characterName, ltMems);
-        }
-        await saveSessionEntityRegistry(sessReg);
-        await saveSessionMemories(sessMems);
-        // Clean up any associated state card.
-        if (STATE_CARD_TYPES.has(entity.type)) await deleteStateCard(entity.name, entity.type);
-        await persistAndRefresh();
+        await deleteEntity(characterName, entity);
+        refresh();
       };
 
       // Warn before discarding a populated state card - only when the ledger is enabled.

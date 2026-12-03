@@ -28,10 +28,8 @@
  * clearSessionEntityRegistry   - empties the session-scoped entity registry in chatMetadata
  * resolveEntityNames           - maps raw extracted name strings to entity ids, upserting new entities
  * reconcileEntityRegistry      - repairs entity registry links after memories are replaced (e.g. post-consolidation)
- * setEntityType                - changes the type of an entity in a registry by id
  * deleteEntityById              - removes an entity from a registry and scrubs its id from all memory entities arrays
- * mergeEntitiesById            - merges a source entity into a target by id across both registries; source id is removed
- * mergeEntitiesByName          - merges a source entity into a target across both registries; source name becomes an alias
+ * mergeInRegistry              - merges a source entity into a target by id within one registry
  * seedCharacterEntity          - ensures the active character card name exists in the long-term registry on chat load
  * ensureCharacterMigrated      - runs any pending migration steps for a single character's data container
  * ensureChatMigrated           - runs any pending migration steps for the current chat's data container
@@ -412,21 +410,6 @@ export function reconcileEntityRegistry(entityRegistry, currentMemories) {
   }
 }
 
-// ---- Entity type override ---------------------------------------------------
-
-/**
- * Changes the type of an entity in the given registry, identified by id.
- * Mutates the registry in place. Caller is responsible for persisting.
- *
- * @param {string} entityId - The entity's stable UUID.
- * @param {string} newType  - New type string (character|place|object|faction|concept|unknown).
- * @param {Array<Object>} registry - Registry to update (mutated in place).
- */
-export function setEntityType(entityId, newType, registry) {
-  const entity = registry.find((e) => e.id === entityId);
-  if (entity) entity.type = newType;
-}
-
 // ---- Entity delete ----------------------------------------------------------
 
 /**
@@ -471,7 +454,7 @@ export function deleteEntityById(entityId, registry, memories) {
  * @param {Array<Object>} registry - Entity registry array (mutated in place).
  * @param {Array<Object>} memories - Memory array to update entity refs in (mutated in place).
  */
-function mergeInRegistry(sourceId, targetId, registry, memories) {
+export function mergeInRegistry(sourceId, targetId, registry, memories) {
   const sourceIdx = registry.findIndex((e) => e.id === sourceId);
   const target = registry.find((e) => e.id === targetId);
   if (sourceIdx < 0 || !target) return;
@@ -509,156 +492,6 @@ function mergeInRegistry(sourceId, targetId, registry, memories) {
 
   // Remove source from registry.
   registry.splice(sourceIdx, 1);
-}
-
-/**
- * Merges a source entity into a target entity across both registries, identified
- * by their IDs rather than names. Safe to use when two entities share the same
- * name (which would cause mergeEntitiesByName to return early).
- *
- * @param {string} sourceId - ID of the entity to remove.
- * @param {string} targetId - ID of the entity to keep.
- * @param {Array<Object>} ltRegistry
- * @param {Array<Object>} ltMemories
- * @param {Array<Object>} sessionRegistry
- * @param {Array<Object>} sessionMemories
- */
-export function mergeEntitiesById(
-  sourceId,
-  targetId,
-  ltRegistry,
-  ltMemories,
-  sessionRegistry,
-  sessionMemories,
-) {
-  if (sourceId === targetId) return;
-
-  // Same-registry merges: both source and target exist in the same store.
-  mergeInRegistry(sourceId, targetId, ltRegistry, ltMemories);
-  mergeInRegistry(sourceId, targetId, sessionRegistry, sessionMemories);
-
-  // Cross-registry: source in LT, target in session (or vice versa).
-  // mergeInRegistry returns early when it cannot find both IDs in one
-  // registry, so we handle cross-registry cases here by absorbing the source
-  // entity's name/aliases into the target and removing the source.
-  const ltSource = ltRegistry.find((e) => e.id === sourceId);
-  const ltTarget = ltRegistry.find((e) => e.id === targetId);
-  const sessSource = sessionRegistry.find((e) => e.id === sourceId);
-  const sessTarget = sessionRegistry.find((e) => e.id === targetId);
-
-  // Helper: add name + aliases from `from` into `to` without creating duplicates.
-  const absorbAliases = (from, to) => {
-    if (!Array.isArray(to.aliases)) to.aliases = [];
-    for (const alias of [from.name, ...(from.aliases ?? [])]) {
-      const lower = alias.toLowerCase().trim();
-      const known =
-        to.name.toLowerCase() === lower || to.aliases.some((a) => a.toLowerCase().trim() === lower);
-      if (!known) to.aliases.push(alias);
-    }
-  };
-
-  if (ltSource && !ltTarget && sessTarget) {
-    // Source only in LT, target only in session: absorb into session target,
-    // relink LT memory refs to the session target id, then remove source from LT.
-    absorbAliases(ltSource, sessTarget);
-    for (const mem of ltMemories) {
-      if (!Array.isArray(mem.entities)) continue;
-      const idx = mem.entities.indexOf(sourceId);
-      if (idx >= 0) {
-        mem.entities.splice(idx, 1);
-        if (!mem.entities.includes(targetId)) mem.entities.push(targetId);
-      }
-    }
-    ltRegistry.splice(
-      ltRegistry.findIndex((e) => e.id === sourceId),
-      1,
-    );
-  }
-
-  if (sessSource && !sessTarget && ltTarget) {
-    // Source only in session, target only in LT: absorb into LT target,
-    // rewrite session memory refs, then remove source from session.
-    absorbAliases(sessSource, ltTarget);
-    for (const mem of sessionMemories) {
-      if (!Array.isArray(mem.entities)) continue;
-      const idx = mem.entities.indexOf(sourceId);
-      if (idx >= 0) {
-        mem.entities.splice(idx, 1);
-        if (!mem.entities.includes(targetId)) mem.entities.push(targetId);
-      }
-    }
-    sessionRegistry.splice(
-      sessionRegistry.findIndex((e) => e.id === sourceId),
-      1,
-    );
-  }
-}
-
-/**
- * Merges two entities by canonical name across both the long-term and
- * session-scoped registries. The source name (and its aliases) become aliases
- * on the target entity, so future extractions that mention the source name
- * resolve to the target automatically.
- *
- * Operates on both registries independently: if the source name exists in the
- * lt registry, it is merged into the lt target (creating the target if it only
- * exists in session). Vice-versa for session. In the rare case where target
- * only exists in one registry and source only exists in the other, the source
- * entity is renamed to the target name and the canonical name is updated.
- *
- * Mutates all four arrays in place. Caller is responsible for persisting.
- *
- * @param {string} sourceName   - Canonical name of the entity to absorb.
- * @param {string} targetName   - Canonical name of the entity to keep.
- * @param {Array<Object>} ltRegistry       - Long-term entity registry (mutated).
- * @param {Array<Object>} ltMemories       - Long-term memory array (mutated).
- * @param {Array<Object>} sessionRegistry  - Session entity registry (mutated).
- * @param {Array<Object>} sessionMemories  - Session memory array (mutated).
- */
-export function mergeEntitiesByName(
-  sourceName,
-  targetName,
-  ltRegistry,
-  ltMemories,
-  sessionRegistry,
-  sessionMemories,
-) {
-  const sLower = sourceName.toLowerCase().trim();
-  const tLower = targetName.toLowerCase().trim();
-  if (sLower === tLower) return; // nothing to do
-
-  for (const [registry, memories] of [
-    [ltRegistry, ltMemories],
-    [sessionRegistry, sessionMemories],
-  ]) {
-    const source = registry.find(
-      (e) =>
-        e.name.toLowerCase() === sLower ||
-        (e.aliases ?? []).some((a) => a.toLowerCase() === sLower),
-    );
-    if (!source) continue;
-
-    const target = registry.find(
-      (e) =>
-        e.id !== source.id &&
-        (e.name.toLowerCase() === tLower ||
-          (e.aliases ?? []).some((a) => a.toLowerCase() === tLower)),
-    );
-
-    if (target) {
-      // Both exist in this registry - standard merge.
-      mergeInRegistry(source.id, target.id, registry, memories);
-    } else {
-      // Source exists but target does not - rename source to the target name,
-      // keeping the old name as an alias so it is still recognised.
-      const oldName = source.name;
-      source.name = targetName;
-      if (!Array.isArray(source.aliases)) source.aliases = [];
-      if (!source.aliases.some((a) => a.toLowerCase() === oldName.toLowerCase())) {
-        source.aliases.push(oldName);
-      }
-    }
-  }
 }
 
 // ---- Character card entity seeding ------------------------------------------

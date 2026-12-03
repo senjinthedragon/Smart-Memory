@@ -192,7 +192,7 @@ State cards are maintained per entity type:
 
 Extraction runs once per session against the current message window. State cards are chat-scoped and do not carry over when a new chat begins. Cards can also be filled in or edited manually from the entity panel - click the edit button below any entity row to open the field editor.
 
-When you merge two entities that both have state cards, a modal asks which card to keep. Deleting an entity with a state card shows a warning before proceeding. Changing an entity's type migrates its state card to the new type automatically.
+When you merge two entities that both have state cards, a modal asks which card to keep. If only one of them has a card, it stays with the merged entity. Deleting an entity with a state card shows a warning before proceeding. Changing an entity's type migrates its state card to the new type automatically; a type that cannot have a state card (concept, unknown) drops it.
 
 The section is off by default on Profile A hardware (local/low-VRAM) because weaker models tend to pad unknown fields with placeholder values - an override toggle enables it when the local model is reasoning-capable.
 

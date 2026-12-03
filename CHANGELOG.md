@@ -229,6 +229,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The empty character store handed to a new installation was the defaults
   object itself, so until the next reload everything saved for a character
   was also written into the defaults.
+- **Changing, merging or deleting an entity only half worked.** A main
+  character is stored twice, once with the character's long-term memories and
+  once with the chat's session memories, and the panel shows the two as one
+  row. Its buttons only reached the long-term copy. Changing the type split
+  the entity into two rows (which is also the documented way to give an
+  `unknown` entity a state card). A deleted entity came back, without the
+  state card that had been deleted with it. A merged entity came back as a
+  session-only row. All three now act on both copies.
+- **Merging entities mixed their state cards.** Choosing which card to keep
+  laid the chosen card over the other one, so fields of the discarded card
+  survived. With the state ledger switched off the source's card won although
+  the target's was meant to. A merge into a type that cannot have a state
+  card (concept, unknown) left a card that nothing could reach.
+- **The state ledger in the prompt was not refreshed** after an entity was
+  retyped, merged or deleted. The next reply was written with the old cards.
 
 ### Changed
 
