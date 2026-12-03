@@ -478,6 +478,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the reply, because a transition such as "a year passes" is often
   only in the user's message. Memorize Chat gave it the reply alone. It
   now reads both, so the two find the same scene breaks.
+- **Switching chats right after a clear or an entity change could damage
+  the chat you switched to.** Clear Session Memories, Forget This Chat and
+  Fresh Start cleared one tier after another, saving the chat in between,
+  and merging, retyping or deleting an entity saved in several steps as
+  well. A chat opened during those saves received the rest: its scenes,
+  story arcs, profiles or state cards were cleared, or the previous chat's
+  session memories were written into it. The window was short (a second or
+  two on a large chat) but the result was lost data in a chat that was
+  never touched. All of these now finish changing the chat they started on
+  before anything is saved.
 
 ### Changed
 

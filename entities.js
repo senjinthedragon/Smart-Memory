@@ -45,6 +45,7 @@ import {
   isMessageIndex,
 } from './graph-migration.js';
 import { loadCharacterMemories, saveCharacterMemories } from './longterm.js';
+import { chatSwitchGuard } from './pipeline-state.js';
 import { loadSessionMemories, saveSessionMemories } from './session.js';
 import {
   STATE_CARD_TYPES,
@@ -72,8 +73,11 @@ function findIn(registry, name, type) {
  * work on each pair, and saves everything.
  * @param {string|null} characterName - Owner of the long-term registry. Null: only the session registry exists.
  * @param {function(Array<Object>, Array<Object>): void} change - Receives (registry, memories), both mutable.
+ * @returns {Promise<boolean>} False when the chat was left while saving: the
+ *   caller must not go on to write to the chat that is open now.
  */
 async function inBothRegistries(characterName, change) {
+  const left = chatSwitchGuard();
   if (characterName) {
     const registry = loadCharacterEntityRegistry(characterName);
     const memories = loadCharacterMemories(characterName);
@@ -85,8 +89,11 @@ async function inBothRegistries(characterName, change) {
   const registry = loadSessionEntityRegistry();
   const memories = loadSessionMemories();
   change(registry, memories);
-  await saveSessionEntityRegistry(registry);
-  await saveSessionMemories(memories);
+  // Both go into the chat's metadata before a save is awaited. Awaiting the
+  // first save before writing the second would, when the chat is switched in
+  // between, put this chat's session memories into the chat opened since.
+  await Promise.all([saveSessionEntityRegistry(registry), saveSessionMemories(memories)]);
+  return !left();
 }
 
 /** Adds a name and its aliases to an entity's aliases, skipping what it already answers to. */
@@ -173,13 +180,16 @@ export async function retypeEntity(characterName, entity, newType) {
   const oldType = typeOf(entity);
   if (newType === oldType) return;
 
-  await inBothRegistries(characterName, (registry, memories) => {
+  const stillHere = await inBothRegistries(characterName, (registry, memories) => {
     const stored = findIn(registry, entity.name, oldType);
     if (!stored) return;
     const twin = findIn(registry, entity.name, newType);
     if (twin) mergeInRegistry(stored.id, twin.id, registry, memories);
     else stored.type = newType;
   });
+  // The state ledger is read from the open chat. After a switch that is
+  // another chat's ledger.
+  if (!stillHere) return;
 
   // A card that already exists under the new type is the twin's and stays.
   if (getStateCard(entity.name, newType)) await deleteStateCard(entity.name, oldType);
@@ -197,10 +207,11 @@ export async function retypeEntity(characterName, entity, newType) {
  */
 export async function deleteEntity(characterName, entity) {
   const type = typeOf(entity);
-  await inBothRegistries(characterName, (registry, memories) => {
+  const stillHere = await inBothRegistries(characterName, (registry, memories) => {
     const stored = findIn(registry, entity.name, type);
     if (stored) deleteEntityById(stored.id, registry, memories);
   });
+  if (!stillHere) return;
   await deleteStateCard(entity.name, type);
   injectStateLedger();
 }
@@ -228,7 +239,7 @@ export async function mergeEntities(characterName, source, target, keepCard = 't
   const targetType = typeOf(target);
   if (nameKey(source.name) === nameKey(target.name) && sourceType === targetType) return;
 
-  await inBothRegistries(characterName, (registry, memories) => {
+  const stillHere = await inBothRegistries(characterName, (registry, memories) => {
     const from = findIn(registry, source.name, sourceType);
     const into = findIn(registry, target.name, targetType);
     if (from && into) {
@@ -244,6 +255,7 @@ export async function mergeEntities(characterName, source, target, keepCard = 't
       absorbNames(into, [source.name, ...(source.aliases ?? [])]);
     }
   });
+  if (!stillHere) return;
 
   const sourceCard = getStateCard(source.name, sourceType);
   const targetCard = getStateCard(target.name, targetType);

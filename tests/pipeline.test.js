@@ -886,3 +886,35 @@ test('Memorize Chat: AI scene detection reads the user message with the reply, a
     'the user message is part of the question',
   );
 });
+
+test('panel: a chat switch while Forget This Chat is saving does not clear the other chat', async () => {
+  await openChat(OPENING);
+  host.popup = async () => true;
+  host.chatMetadata[META_KEY].storyArcs = [{ content: 'An open thread in the first chat.', ts: 1 }];
+  const otherMeta = {
+    [META_KEY]: {
+      storyArcs: [{ content: 'A thread that belongs to the second chat.', ts: 2 }],
+      sceneHistory: [{ summary: 'A scene of the second chat.', ts: 2, source_memory_ids: [] }],
+    },
+  };
+  // The user opens another chat while the first save is on its way.
+  let switched = false;
+  host.onSaveMetadata = async () => {
+    if (switched) return;
+    switched = true;
+    await sleep(0);
+    host.chatId = 'chat-2';
+    host.chat = makeChat(['Different chat.', 'Different reply.']);
+    host.chatMetadata = structuredClone(otherMeta);
+    await eventSource.emit('CHAT_CHANGED');
+  };
+
+  await trigger('#sm_clear_chat_context');
+  host.onSaveMetadata = null;
+  await sleep(CHAT_CHANGE_WAIT);
+
+  assert.ok(switched);
+  const meta = host.chatMetadata[META_KEY];
+  assert.equal(meta.storyArcs?.[0]?.content, 'A thread that belongs to the second chat.');
+  assert.equal(meta.sceneHistory?.[0]?.summary, 'A scene of the second chat.');
+});

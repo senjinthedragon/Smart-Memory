@@ -62,6 +62,7 @@ export function resetHost(overrides = {}) {
   host.model = async () => '';
   host.inFlight = 0;
   host.saves = { metadata: 0, settings: 0 };
+  host.onSaveMetadata = null;
   host.popup = null;
   host.popups = [];
   host.hidden = [];

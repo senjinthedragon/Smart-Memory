@@ -18,6 +18,8 @@ export function getContext() {
     extensionSettings: host.extension_settings,
     saveMetadata: async () => {
       host.saves.metadata++;
+      // A test can make a save take time, or switch chats while it runs.
+      if (host.onSaveMetadata) await host.onSaveMetadata();
     },
     saveMetadataDebounced: () => {
       host.saves.metadata++;

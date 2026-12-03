@@ -22,6 +22,7 @@ import { loadSessionMemories, saveSessionMemories } from '../session.js';
 import { getStateCard, replaceStateCard } from '../state-ledger.js';
 import { listEntities, retypeEntity, deleteEntity, mergeEntities } from '../entities.js';
 import { describeLastSeen } from '../ui.js';
+import { state } from '../pipeline-state.js';
 
 const entity = (id, name, type, memoryIds, lastSeen = 1) => ({
   id,
@@ -274,4 +275,32 @@ test('reconcile: a clock time is never stored as a message index', () => {
   ];
   reconcileEntityRegistry(broken, bare);
   assert.equal(broken[0].last_seen, 4);
+});
+
+test('a chat switch while an entity change is being saved leaves the new chat alone', async () => {
+  await setup();
+  await replaceStateCard('Mira', 'object', { location: 'the forge' });
+  const otherChat = {
+    [META_KEY]: {
+      sessionMemories: [memory('other1', 'Mira is a ship in this chat.', [])],
+      state_ledger: { 'object:mira': { location: 'the harbour' } },
+    },
+  };
+  // The user opens another chat while the first save is on its way.
+  let switched = false;
+  host.onSaveMetadata = async () => {
+    if (switched) return;
+    switched = true;
+    // A switch cannot happen inside the call that starts a save, only while
+    // the save is awaited.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    host.chatMetadata = structuredClone(otherChat);
+    state.chatLoadId++;
+  };
+
+  await deleteEntity('Elara', { name: 'Mira', type: 'object' });
+
+  assert.ok(switched);
+  // Nothing of the chat that was left has been written into the one now open.
+  assert.deepEqual(host.chatMetadata, otherChat);
 });

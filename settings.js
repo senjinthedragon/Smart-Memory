@@ -2055,9 +2055,10 @@ export function bindSettingsUI(ctrl) {
       ))
     )
       return;
-    await clearSessionMemories();
-    await clearSessionEntityRegistry();
-    await clearStateLedger();
+    // Started together: each changes the chat's metadata before its save is
+    // awaited. One after the other, a chat switch during a save would send
+    // the remaining clears to the chat opened since.
+    await Promise.all([clearSessionMemories(), clearSessionEntityRegistry(), clearStateLedger()]);
     await injectSessionMemories();
     injectStateLedger();
     maybeInjectUnified();
@@ -2372,13 +2373,16 @@ export function bindSettingsUI(ctrl) {
     delete context.chatMetadata[META_KEY].summaryEnd;
     delete context.chatMetadata[META_KEY].summaryUpdated;
 
-    // Clear the other chat-scoped tiers.
-    await clearSessionMemories();
-    await clearSessionEntityRegistry();
-    await clearSceneHistory();
-    await clearArcs();
-    await clearArcSummaries();
-    await clearProfiles();
+    // Clear the other chat-scoped tiers. Started together, so that all of
+    // them have changed this chat's metadata before any save is awaited.
+    await Promise.all([
+      clearSessionMemories(),
+      clearSessionEntityRegistry(),
+      clearSceneHistory(),
+      clearArcs(),
+      clearArcSummaries(),
+      clearProfiles(),
+    ]);
     // Epistemic knowledge is kept per character in extension_settings and is
     // intentionally NOT cleared here. The state ledger is part of this chat's
     // metadata and is not cleared either: the confirmation above tells the
@@ -2437,13 +2441,17 @@ export function bindSettingsUI(ctrl) {
     delete context.chatMetadata[META_KEY].summaryUpdated;
     delete context.chatMetadata[META_KEY].lastExtractCutoff;
 
-    await clearSessionMemories();
-    await clearSessionEntityRegistry();
-    await clearSceneHistory();
-    await clearArcs();
-    await clearArcSummaries();
-    await clearProfiles(characterName);
-    await clearStateLedger();
+    // Started together, so that all of them have changed this chat's
+    // metadata before any save is awaited.
+    await Promise.all([
+      clearSessionMemories(),
+      clearSessionEntityRegistry(),
+      clearSceneHistory(),
+      clearArcs(),
+      clearArcSummaries(),
+      clearProfiles(characterName),
+      clearStateLedger(),
+    ]);
     // Dismiss any open recap modal.
     $('#sm_recap_overlay').remove();
 
