@@ -115,6 +115,11 @@ function getSettings() {
   return extension_settings[MODULE_NAME];
 }
 
+// How a pass refreshes the panel when it has stored something: politely. The
+// list functions skip a redraw marked `background` while the user has an
+// editor open there, so a pass that finishes does not wipe a half-typed edit.
+const PASS_REFRESH = { background: true };
+
 // ---- Extraction windows -------------------------------------------------
 
 /**
@@ -288,7 +293,7 @@ export async function runExtractionPass({
       }
       checkpoint();
       if (refreshInjections) await injectSessionMemories(telemetry);
-      updateSessionUI();
+      updateSessionUI(PASS_REFRESH);
       stored += count;
 
       // Layer 1 -> layer 2 backlink for three-layer summarization.
@@ -342,7 +347,7 @@ export async function runExtractionPass({
         lastInjected = name;
       }
       if (name === panelCharacter) {
-        updateLongTermUI(name);
+        updateLongTermUI(name, PASS_REFRESH);
         updateRelationshipHistoryUI(name);
         updateEpistemicUI(name);
       }
@@ -369,7 +374,7 @@ export async function runExtractionPass({
       checkpoint();
       if (isGroup) syncResolvedArcsToGroup(groupId);
       injectArcs();
-      updateArcsUI();
+      updateArcsUI(PASS_REFRESH);
       stored += count;
     }
 
@@ -428,7 +433,7 @@ export async function runExtractionPass({
 
     checkpoint();
     // New entities may have been linked.
-    updateEntityPanel(panelCharacter);
+    updateEntityPanel(panelCharacter, PASS_REFRESH);
     if (refreshInjections) maybeInjectUnified();
     updateTokenDisplay();
     return { stored, completed: true };

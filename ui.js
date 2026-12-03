@@ -187,6 +187,52 @@ export function importanceLevel(mem) {
 }
 
 /**
+ * Whether a redraw has to wait for the user.
+ *
+ * `background` marks a redraw nobody asked for: the memory pass refreshing
+ * the panel when it finishes. If an editor is open in that part of the panel
+ * at that moment, redrawing would throw away what the user is typing. The
+ * redraw is skipped instead; Save or Cancel redraws from what is stored.
+ *
+ * Until then the other rows are out of date, and most of their buttons refer
+ * to rows by position. They are disabled so that none of them can act on a
+ * row that has moved.
+ *
+ * @param {JQuery} $container - The list or panel about to be redrawn.
+ * @param {{background?: boolean}} [options]
+ * @returns {boolean} True when the redraw must be skipped.
+ */
+function waitsForEditor($container, options) {
+  if (!options?.background) return false;
+  const $editing = $container
+    .find('.sm_memory_edit_input')
+    .closest('.sm_memory_item, .sm_arc_item')
+    .add($container.find('.sm_state_card_editor:visible').closest('.sm_state_card_section'));
+  if ($editing.length === 0) return false;
+  $container.find('button').not($editing.find('button')).prop('disabled', true);
+  return true;
+}
+
+/**
+ * Removes the add form below a list, to be rebuilt, and returns a function
+ * that puts the text the user had typed in it into the new form.
+ * @param {JQuery} $list
+ * @returns {function(JQuery): void}
+ */
+function replaceAddForm($list) {
+  const $old = $list.next('.sm_add_memory_form');
+  const $oldInput = $old.find('.sm_add_memory_input');
+  const typed = String($oldInput.val() ?? '');
+  const hadFocus = typed !== '' && $oldInput.is(':focus');
+  $old.remove();
+  return ($form) => {
+    if (!typed) return;
+    const $input = $form.find('.sm_add_memory_input').val(typed);
+    if (hadFocus) $input.trigger('focus');
+  };
+}
+
+/**
  * Narrows a set of elements to those whose attribute holds exactly the given
  * value. Used instead of building a selector from a stored id, which would
  * need the id escaped for CSS.
@@ -698,10 +744,10 @@ export function updateCanonUI(characterName) {
 }
 
 /** Re-renders the long-term memories list and entity panel for the given character. */
-export function updateLongTermUI(characterName) {
+export function updateLongTermUI(characterName, options) {
   const memories = characterName ? loadCharacterMemories(characterName) : [];
-  renderMemoriesList(memories, characterName);
-  updateEntityPanel(characterName);
+  renderMemoriesList(memories, characterName, options);
+  updateEntityPanel(characterName, options);
 }
 
 /**
@@ -845,10 +891,12 @@ export function updateFreshStartUI(freshStart) {
 /**
  * Re-renders the session memory list with per-entry edit and delete buttons.
  * Shows a placeholder when no session memories exist yet.
+ * @param {{background?: boolean}} [options] - `background`: wait if the user has an editor open.
  */
-export function updateSessionUI() {
+export function updateSessionUI(options) {
   const memories = loadSessionMemories();
   const $list = $('#sm_session_list');
+  if (waitsForEditor($list, options)) return;
   $list.empty();
 
   if (memories.length === 0) {
@@ -962,6 +1010,9 @@ export function updateSessionUI() {
     const $textSpan = $item.find('.sm_memory_text');
     const current = loadSessionMemories();
     if (!current[idx]) return;
+    // The memory is found again by id when it is saved: a memory pass can
+    // reorder the list while the editor is open.
+    const memId = current[idx].id;
 
     // Replace text span with an inline textarea for editing.
     const $textarea = $('<textarea class="sm_memory_edit_input">').val(current[idx].content);
@@ -983,10 +1034,18 @@ export function updateSessionUI() {
       const newContent = $textarea.val().trim();
       if (!newContent) return;
       const memories = loadSessionMemories();
-      if (!memories[idx]) return;
-      memories[idx].content = newContent;
-      await saveSessionMemories(memories);
-      await injectSessionMemories();
+      const target = memories.find((m) => m.id === memId);
+      // Gone: a pass merged it into another memory while it was being edited.
+      if (target) {
+        target.content = newContent;
+        await saveSessionMemories(memories);
+        await injectSessionMemories();
+      } else {
+        toastr.warning(
+          'That memory no longer exists: a memory pass replaced it while you were editing.',
+          'Smart Memory',
+        );
+      }
       updateSessionUI();
     });
 
@@ -994,7 +1053,8 @@ export function updateSessionUI() {
   });
 
   $list.find('.sm_delete_session_memory').on('click', async function () {
-    const idx = parseInt($(this).data('index'), 10);
+    const memId = String($(this).closest('.sm_memory_item').attr('data-memory-id') ?? '');
+    const idx = loadSessionMemories().findIndex((m) => m.id === memId);
     if (!(await deleteSessionMemory(idx))) return;
     maybeInjectUnified();
     updateSessionUI();
@@ -1004,7 +1064,7 @@ export function updateSessionUI() {
   });
 
   // Add memory form at the bottom of the list.
-  $list.next('.sm_add_memory_form').remove();
+  const restoreAddForm = replaceAddForm($list);
   const $addForm = $(`
     <div class="sm_add_memory_form">
       <input type="text" class="sm_add_memory_input" placeholder="New session memory...">
@@ -1013,6 +1073,7 @@ export function updateSessionUI() {
   `);
   $addForm.prepend(buildTypePicker(SESSION_TYPES));
   $list.after($addForm);
+  restoreAddForm($addForm);
 
   $addForm.find('.sm_add_memory_btn').on('click', async () => {
     const type = $addForm.find('.sm-type-picker').attr('data-value');
@@ -1060,11 +1121,16 @@ export function updateScenesUI() {
 }
 
 /** Re-renders the story arcs list with per-arc edit, resolve, and add buttons. */
-export function updateArcsUI() {
+export function updateArcsUI(options) {
   const arcs = loadArcs();
   const $list = $('#sm_arcs_list');
   const $resolvedList = $('#sm_resolved_arcs_list');
   const $resolvedSection = $('#sm_resolved_arcs_section');
+  if (waitsForEditor($list, options)) {
+    // Resolved arcs are addressed by position too.
+    $resolvedList.find('button').prop('disabled', true);
+    return;
+  }
   $list.empty();
   $resolvedList.empty();
 
@@ -1154,8 +1220,9 @@ export function updateArcsUI() {
     const $textSpan = $item.find('.sm_arc_text');
     const current = loadArcs();
     if (!current[idx]) return;
+    const oldContent = current[idx].content;
 
-    const $textarea = $('<textarea class="sm_memory_edit_input">').val(current[idx].content);
+    const $textarea = $('<textarea class="sm_memory_edit_input">').val(oldContent);
     $textSpan.replaceWith($textarea);
     $textarea.trigger('focus');
 
@@ -1170,10 +1237,19 @@ export function updateArcsUI() {
       const newContent = $textarea.val().trim();
       if (!newContent) return;
       const arcs = loadArcs();
-      if (!arcs[idx]) return;
-      const oldContent = arcs[idx].content;
-      const isPersistent = !!arcs[idx].persistent;
-      arcs[idx].content = newContent;
+      // Found again by its text: a memory pass can add, resolve or drop arcs
+      // while the editor is open, and arcs have no id.
+      const arc = arcs.find((a) => a.content === oldContent && !a.resolved);
+      if (!arc) {
+        toastr.warning(
+          'That story thread no longer exists: a memory pass changed it while you were editing.',
+          'Smart Memory',
+        );
+        updateArcsUI();
+        return;
+      }
+      const isPersistent = !!arc.persistent;
+      arc.content = newContent;
       await saveArcs(arcs);
       // Mirror content edits into the persistent store so the updated text
       // carries into future chats instead of the old version resurfacing.
@@ -1222,7 +1298,7 @@ export function updateArcsUI() {
   });
 
   // Add arc form at the bottom of the list.
-  $list.next('.sm_add_memory_form').remove();
+  const restoreAddForm = replaceAddForm($list);
   const $addForm = $(`
     <div class="sm_add_memory_form">
       <input type="text" class="sm_add_memory_input" placeholder="New story thread...">
@@ -1230,6 +1306,7 @@ export function updateArcsUI() {
     </div>
   `);
   $list.after($addForm);
+  restoreAddForm($addForm);
 
   $addForm.find('.sm_add_memory_btn').on('click', async () => {
     const content = $addForm.find('.sm_add_memory_input').val().trim();
@@ -1284,8 +1361,9 @@ export function updateProfilesUI(profiles) {
  *
  * @param {string|null} characterName - Current character name for long-term registry lookup.
  */
-export function updateEntityPanel(characterName) {
+export function updateEntityPanel(characterName, options) {
   const $panel = $('#sm_entity_panel');
+  if (waitsForEditor($panel, options)) return;
   $panel.empty();
 
   // One row per name and type. The same entity usually exists in both the
@@ -1678,9 +1756,11 @@ export function showEntityTimeline(entity, characterName) {
  * Shows a placeholder message when no character is selected or no memories exist.
  * @param {Array} memories - Memory array for the character.
  * @param {string|null} characterName - Character name, used for save/inject calls.
+ * @param {{background?: boolean}} [options] - `background`: wait if the user has an editor open.
  */
-export function renderMemoriesList(memories, characterName) {
+export function renderMemoriesList(memories, characterName, options) {
   const $list = $('#sm_memories_list');
+  if (waitsForEditor($list, options)) return;
   $list.empty();
 
   if (!characterName) {
@@ -1843,7 +1923,7 @@ export function renderMemoriesList(memories, characterName) {
   });
 
   // Add memory form at the bottom of the list.
-  $list.next('.sm_add_memory_form').remove();
+  const restoreAddForm = replaceAddForm($list);
   const $addForm = $(`
     <div class="sm_add_memory_form">
       <input type="text" class="sm_add_memory_input" placeholder="New memory...">
@@ -1852,6 +1932,7 @@ export function renderMemoriesList(memories, characterName) {
   `);
   $addForm.prepend(buildTypePicker(MEMORY_TYPES));
   $list.after($addForm);
+  restoreAddForm($addForm);
 
   $addForm.find('.sm_add_memory_btn').on('click', () => {
     const type = $addForm.find('.sm-type-picker').attr('data-value');
@@ -1901,6 +1982,8 @@ const EPISTEMIC_TYPE_LABELS = {
  */
 export function updateEpistemicUI(characterName) {
   const $list = $('#sm_epistemic_list');
+  // The spoiler block stays open over a redraw if the user had opened it.
+  const spoilerWasOpen = $list.find('.sm_epistemic_spoiler').prop('open') === true;
   $list.empty();
 
   const entries = characterName ? loadEpistemicKnowledge(characterName) : [];
@@ -1966,7 +2049,7 @@ export function updateEpistemicUI(characterName) {
 
   // Always render the spoiler block so the user knows it exists and can tell
   // whether any believes/hiding entries were extracted.
-  const $details = $('<details class="sm_epistemic_spoiler">');
+  const $details = $('<details class="sm_epistemic_spoiler">').prop('open', spoilerWasOpen);
   const $summary = $(`
     <summary class="sm_epistemic_spoiler_summary">
       <span class="sm_spoiler_closed"><i class="fa-solid fa-lock"></i> Spoiler - false beliefs and hidden secrets <em>(click to reveal)</em></span>

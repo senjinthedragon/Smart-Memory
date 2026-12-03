@@ -422,6 +422,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Clear Session Memories did more than it said.** It also clears the
   entities found in the chat and their state cards. The confirmation now
   says so, and the entity panel and token bar are refreshed afterwards.
+- **A memory pass that finished wiped what you were typing in the panel.**
+  Every pass redraws the memory lists when it is done. An inline editor that
+  was open at that moment disappeared with whatever had been typed into it,
+  and text in an "add" box was lost the same way. With passes that take
+  minutes this was easy to run into. A pass now leaves a list alone while
+  one of its entries is being edited (the other rows are greyed out until
+  you save or cancel, since they may be out of date), and text typed into
+  an add box survives a redraw. An edit is saved to the entry you opened
+  even if the pass reordered the list in the meantime.
+- The spoiler block under Perspectives & Secrets no longer snaps shut when
+  the list is redrawn.
 
 ### Changed
 
