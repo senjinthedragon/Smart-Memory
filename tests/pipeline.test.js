@@ -918,3 +918,73 @@ test('panel: a chat switch while Forget This Chat is saving does not clear the o
   assert.equal(meta.storyArcs?.[0]?.content, 'A thread that belongs to the second chat.');
   assert.equal(meta.sceneHistory?.[0]?.summary, 'A scene of the second chat.');
 });
+
+test('read-only: a chat switch while a discard is saving hides nothing in the other chat', async () => {
+  await openChat(OPENING, { compaction_enabled: false });
+  await startReadOnly();
+  await playTurn('Can you have it ready soon?', '"Two days. Come to the east door."');
+  // A session memory from the read-only window, so the discard has something
+  // to purge and therefore a save to wait for.
+  host.chatMetadata[META_KEY].sessionMemories = [
+    {
+      id: 's1',
+      type: 'detail',
+      content: 'The east door is used after dark.',
+      ts: Date.now() + 1000,
+    },
+  ];
+
+  host.popup = () => 0; // Discard
+  let switched = false;
+  host.onSaveMetadata = async () => {
+    if (switched) return;
+    switched = true;
+    await sleep(0);
+    host.chatId = 'chat-2';
+    host.chat = makeChat(['One.', 'Two.', 'Three.', 'Four.', 'Five.', 'Six.', 'Seven.', 'Eight.']);
+    host.chatMetadata = {};
+    await eventSource.emit('CHAT_CHANGED');
+  };
+
+  const outcome = await endReadOnly('Elara', getChatCharacters());
+  host.onSaveMetadata = null;
+  await sleep(CHAT_CHANGE_WAIT);
+
+  assert.ok(switched);
+  assert.equal(outcome, 'left');
+  // The message range belonged to the chat that was left.
+  assert.deepEqual(host.hidden, []);
+  assert.ok(host.chat.every((m) => !m.is_system));
+});
+
+test('solo: a model call that returns while the new chat is still loading writes nothing into it', async () => {
+  await openChat(OPENING);
+  const calls = scriptedModel({
+    ...ANSWERS,
+    session: async () => {
+      // SillyTavern has put the new chat in place, and the model answers
+      // before the chat change handler has run: the event is still to come,
+      // and the handler waits another moment after it.
+      host.chatId = 'chat-2';
+      host.name2 = 'Finn';
+      host.chat = makeChat(['Different chat.', 'Different reply.']);
+      host.chatMetadata = {};
+      return ANSWERS.session;
+    },
+  });
+
+  await playTurn('Can you have it ready soon?', '"Two days."');
+  await settle();
+  const written = structuredClone(host.chatMetadata);
+  await eventSource.emit('CHAT_CHANGED');
+  await sleep(CHAT_CHANGE_WAIT);
+  await settle();
+
+  // The session memories of the first chat did not land in the second.
+  assert.deepEqual(written[META_KEY]?.sessionMemories ?? [], []);
+  assert.equal(written[META_KEY]?.sessionEntities, undefined);
+  // The pass stopped there.
+  assert.deepEqual(tasks(calls), ['session']);
+  // And the new chat can run a pass of its own afterwards.
+  assert.equal(state.extractionRunning, false);
+});

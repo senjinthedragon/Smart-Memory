@@ -561,7 +561,7 @@ async function panelJob(button, title, status, job, flag = null) {
     $button.prop('disabled', false);
     // After a chat change the flag was reset for the chat that is open now,
     // where another job may be holding it.
-    if (flag && !left()) state[flag] = false;
+    if (flag && !left.flagsReset()) state[flag] = false;
   }
 }
 

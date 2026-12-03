@@ -899,7 +899,7 @@ jQuery(async function () {
         } finally {
           // After a chat change the flag was reset for the chat that is open
           // now, where another summary may be holding it.
-          if (!chatChanged()) state.compactionRunning = false;
+          if (!chatChanged.flagsReset()) state.compactionRunning = false;
         }
       },
       helpString: 'Forces Smart Memory to generate or update the short-term context summary now.',

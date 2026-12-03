@@ -53,10 +53,20 @@ import { isMemorizeRunning, commitReadOnlyWindow } from './memorize.js';
  * @returns {Promise<void>}
  */
 export async function startReadOnly() {
-  await setReadOnly(true);
-  // Also records the time, which is what session memories are purged by if
-  // the session is discarded.
-  await setReadOnlyStartIndex(getContext().chat?.length ?? 0);
+  // The start index also records the time, which is what session memories
+  // are purged by if the session is discarded. Flag and index are written
+  // together: each call looks up the open chat itself, so awaiting one before
+  // starting the other could split them over two chats.
+  await Promise.all([setReadOnly(true), setReadOnlyStartIndex(getContext().chat?.length ?? 0)]);
+}
+
+/**
+ * Clears the read-only flag and its window in the open chat, both before any
+ * save is awaited.
+ * @returns {Promise<void>}
+ */
+async function switchOff() {
+  await Promise.all([setReadOnly(false), setReadOnlyStartIndex(null)]);
 }
 
 /**
@@ -82,8 +92,7 @@ export async function endReadOnly(characterName, characters) {
   const hasSession = startIndex !== null && endIndex >= startIndex;
 
   if (!hasSession) {
-    await setReadOnly(false);
-    await setReadOnlyStartIndex(null);
+    await switchOff();
     return 'off';
   }
 
@@ -104,19 +113,23 @@ export async function endReadOnly(characterName, characters) {
   if (answer) {
     // Read-only goes off first: the extraction pass skips every tier while
     // it is on.
-    await setReadOnly(false);
-    await setReadOnlyStartIndex(null);
+    await switchOff();
+    // The window's start index belongs to the chat that was open.
+    if (chatChanged()) return 'left';
     const outcome = await commitReadOnlyWindow(startIndex, characterName, characters);
     return outcome === 'left' ? 'left' : 'committed';
   }
 
+  // Every step below works on whichever chat is open when it runs, and the
+  // message range is only right for the chat the session was in.
   if (startTime !== null) {
     await purgeSessionMemoriesSince(startTime).catch((err) =>
       console.error('[SmartMemory] Session memory purge failed:', err),
     );
+    if (chatChanged()) return 'left';
   }
   await hideChatMessageRange(startIndex, endIndex, false);
-  await setReadOnly(false);
-  await setReadOnlyStartIndex(null);
+  if (chatChanged()) return 'left';
+  await switchOff();
   return 'discarded';
 }

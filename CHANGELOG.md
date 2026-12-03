@@ -488,6 +488,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   two on a large chat) but the result was lost data in a chat that was
   never touched. All of these now finish changing the chat they started on
   before anything is saved.
+- **A memory pass could write into a chat that was still opening.** Every
+  slow step checks whether the chat it works for is still the open one
+  before it stores anything. That check only turned true once Smart
+  Memory's own chat-change handling had run, which is after SillyTavern
+  has fetched the new chat plus a short delay. A model call that came back
+  inside that stretch passed the check and stored its result (session
+  memories, arcs, scene history, state cards) in the chat being opened.
+  The check now notices the switch from the moment SillyTavern starts it.
+  Discarding a read-only session could, the same way, hide a range of
+  messages in the wrong chat; that is closed as well.
 
 ### Changed
 

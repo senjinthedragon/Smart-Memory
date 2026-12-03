@@ -255,11 +255,16 @@ export async function runMemorizeChat(characterName, characters) {
   state.catchUpCancelled = false;
   const run = { chatId: context.chatId, cancelled: false, chatLeft: false };
   activeRun = run;
+  // True from the moment SillyTavern starts to load or close a chat, which is
+  // before the chat id changes and before index.js hears of it.
+  const switched = chatSwitchGuard();
   // Both checks latch: once true they stay true, so nothing that happens
   // later (the user returning to the chat, a flag being reset) revives a run.
   // chatLeft: the run must not touch chat data, injections or panels again.
   const chatLeft = () => {
-    if (state.catchUpCancelled || getContext().chatId !== run.chatId) run.chatLeft = true;
+    if (state.catchUpCancelled || switched() || getContext().chatId !== run.chatId) {
+      run.chatLeft = true;
+    }
     return run.chatLeft;
   };
   // stopped: no further model calls or writes. Passed to the tier functions
@@ -591,6 +596,6 @@ export async function commitReadOnlyWindow(startIndex, characterName, characters
     return 'completed';
   } finally {
     // After a chat change the flag belongs to the chat that is open now.
-    if (!chatChanged()) state.extractionRunning = false;
+    if (!chatChanged.flagsReset()) state.extractionRunning = false;
   }
 }

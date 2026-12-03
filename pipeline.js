@@ -488,7 +488,7 @@ export async function runManualPass() {
     return { status: 'done', stored };
   } finally {
     saveSettingsDebounced();
-    if (!chatChanged()) state.extractionRunning = false;
+    if (!chatChanged.flagsReset()) state.extractionRunning = false;
   }
 }
 
@@ -543,7 +543,7 @@ async function compactionStep({ settings, chatChanged }) {
     stopActivityLoader(handle);
     // After a chat change the flag was reset for the new chat, where another
     // compaction may be holding it now.
-    if (!chatChanged()) state.compactionRunning = false;
+    if (!chatChanged.flagsReset()) state.compactionRunning = false;
   }
 }
 
@@ -718,7 +718,7 @@ async function extractionStep(turn) {
     saveSettingsDebounced();
     // After a chat change these were reset for the new chat, where another
     // pass may be using them now.
-    if (!chatChanged()) {
+    if (!chatChanged.flagsReset()) {
       // End the per-turn budget shift so later injections use the budgets
       // exactly as configured.
       setPassTurnType(null);
@@ -812,7 +812,7 @@ function automaticContinuityCheck(turn) {
     })
     .finally(() => {
       stopActivityLoader(handle);
-      if (!chatChanged()) state.continuityCheckRunning = false;
+      if (!chatChanged.flagsReset()) state.continuityCheckRunning = false;
     });
 }
 

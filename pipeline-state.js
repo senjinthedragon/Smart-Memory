@@ -94,11 +94,29 @@ export const CHAT_SWITCHED = Symbol('chat-switched');
  * Captures the chat that is open now and returns a check for "the user has
  * since switched to another chat". Pass it to the tier functions as their
  * abort check so a write after a slow model call is skipped.
- * @returns {function(): boolean}
+ *
+ * The check looks at two things. SillyTavern replaces the chat's metadata
+ * object the moment it starts to load or close a chat, so a different object
+ * means the chat is gone, from the first instant. The counter follows only
+ * when the chat change handler has run, which is a debounce (100 ms) after
+ * SillyTavern's event, which in turn comes after the new chat has been
+ * fetched. A check on the counter alone left that whole stretch open: a model
+ * call returning in it passed the check and wrote into the new chat.
+ *
+ * The running flags are a separate matter. They are reset for the new chat by
+ * the chat change handler, so a job of the old chat may clear its flag until
+ * that handler has run and not after. `flagsReset()` on the returned function
+ * answers that question; it is the counter alone.
+ *
+ * @returns {(function(): boolean) & {flagsReset: function(): boolean}}
  */
 export function chatSwitchGuard() {
   const captured = state.chatLoadId;
-  return () => state.chatLoadId !== captured;
+  const metadata = getContext().chatMetadata;
+  const flagsReset = () => state.chatLoadId !== captured;
+  const left = () => flagsReset() || getContext().chatMetadata !== metadata;
+  left.flagsReset = flagsReset;
+  return left;
 }
 
 /**
