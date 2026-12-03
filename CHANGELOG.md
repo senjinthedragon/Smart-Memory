@@ -629,7 +629,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   passed over for a shorter one. The prompt gets more memories for the
   same budget; no setting changes.
 - **README reorganised for people who use the extension, not build it.**
-  New at the top: what "final feature release" means, and a short guide to
+  New at the top: what "feature complete" means, and a short guide to
   the page. "What It Does" opens with a table of the kinds of memory and
   how long each lasts, explains the handful of terms the page uses, and
   describes each feature in plain words; mechanics most readers can skip

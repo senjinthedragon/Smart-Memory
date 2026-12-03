@@ -32,7 +32,7 @@ _This is an independent extension for SillyTavern and is not affiliated with the
 
 ## Project Status
 
-Version 2.0 is the final feature release of Smart Memory. The extension does what it set out to do. From here on it is maintained, not extended:
+With version 2.0, Smart Memory is feature complete. It does what it set out to do. From here on it is maintained, not extended:
 
 - **Yes:** bug fixes, and updates that keep it working with new versions of SillyTavern.
 - **No:** new features. Feature requests are no longer taken up.
