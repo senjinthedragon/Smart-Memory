@@ -316,3 +316,36 @@ test('group: one round extracts session once and long-term once per member who s
   assert.ok(host.prompts[PROMPT_KEY_LONG].value.includes('burn scar'));
   assert.ok(!host.prompts[PROMPT_KEY_LONG].value.includes('carves wood'));
 });
+
+test('group: in unified mode each member generates with their own memories, once', async () => {
+  await openChat(OPENING, { unified_injection: true }, GROUP);
+  scriptedModel({
+    ...ANSWERS,
+    longterm: (prompt) =>
+      prompt.includes('ACTIVE CHARACTER FOR THIS MEMORY STORE: Finn')
+        ? '[fact:2:permanent:entity=Finn/character] Finn carves wood like his father did.'
+        : ANSWERS.longterm,
+  });
+  await playRound('Tell me about the Ashwood, both of you.', [
+    ['Elara', '"Ships went in and did not come back."'],
+    ['Finn', '"My father carved the markers along its edge."'],
+  ]);
+  await playRound('Go on.', [
+    ['Elara', '"There is little more to tell."'],
+    ['Finn', '"There is plenty more."'],
+  ]);
+  // Between rounds the block holds the selected member's memories.
+  assert.ok(host.prompts[PROMPT_KEY_UNIFIED].value.includes('burn scar'));
+
+  // Finn is about to generate.
+  await eventSource.emit('GROUP_WRAPPER_STARTED', { type: 'normal' });
+  await eventSource.emit(
+    'GROUP_MEMBER_DRAFTED',
+    host.characters.findIndex((c) => c.name === 'Finn'),
+  );
+
+  const block = host.prompts[PROMPT_KEY_UNIFIED].value;
+  assert.ok(block.includes('carves wood'), "the block holds Finn's memories");
+  assert.ok(!block.includes('burn scar'), "and not Elara's");
+  assert.equal(host.prompts[PROMPT_KEY_LONG].value, '', 'and they are not in a second slot');
+});

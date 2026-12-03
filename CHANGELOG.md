@@ -55,6 +55,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a scene break wrote the new text into its own slot and left the old
   text in the single block, so the prompt held both until the next memory
   pass rebuilt the block. Group chats already rebuilt it at once.
+- **Unified injection in group chats: each member now gets their own
+  memories, and gets them once.** With "single block" injection on, the
+  block was only rebuilt at the end of a round, for the member selected in
+  the panel. When another member generated, the prompt held that block,
+  with the selected member's long-term memories, profiles and canon, and
+  next to it the generating member's own memories in separate slots. Every
+  shared tier was in the prompt twice and one character was given another
+  character's memories. The block is now rebuilt for each member before
+  they generate.
 - **Group chats: long-term memories now record that they were used.** Each
   memory keeps a count of how often it was injected after a real reply,
   and that count is part of what decides which memories stay when space

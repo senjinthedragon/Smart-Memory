@@ -640,6 +640,12 @@ async function onGroupMemberDrafted(chId) {
     clearRepair();
   }
 
+  // In unified mode the slots filled above are merged into the single block
+  // and emptied. Without this the block would still hold the content built
+  // for the selected member at the end of the last round, next to this
+  // member's own slots: everything twice, and half of it someone else's.
+  maybeInjectUnified();
+
   // The token display is NOT updated here. Injecting this character's slots
   // is correct for the model, but updating the display here would overwrite
   // the selected character's token bars with the generating character's data.
