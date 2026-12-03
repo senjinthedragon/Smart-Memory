@@ -365,6 +365,9 @@ export function updateArcsUI(options) {
     arcs.push({ content, ts: Date.now() });
     await saveArcs(arcs);
     injectArcs();
+    // Stored: the field is emptied, or the redraw would carry the text over
+    // as if it were still being typed.
+    $addForm.find('.sm_add_memory_input').val('');
     updateArcsUI();
   });
 }

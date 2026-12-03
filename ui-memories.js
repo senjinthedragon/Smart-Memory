@@ -330,6 +330,9 @@ export function updateSessionUI(options) {
     });
     await saveSessionMemories(memories);
     await injectSessionMemories();
+    // Stored: the field is emptied, or the redraw would carry the text over
+    // as if it were still being typed.
+    $addForm.find('.sm_add_memory_input').val('');
     updateSessionUI();
   });
 }
@@ -541,6 +544,9 @@ export function renderMemoriesList(memories, characterName, options) {
     saveCharacterMemories(characterName, memories);
     saveSettingsDebounced();
     injectMemories(characterName).catch(console.error);
+    // Stored: the field is emptied, or the redraw would carry the text over
+    // as if it were still being typed.
+    $addForm.find('.sm_add_memory_input').val('');
     renderMemoriesList(loadCharacterMemories(characterName), characterName);
   });
 }

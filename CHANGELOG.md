@@ -469,8 +469,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   minutes this was easy to run into. A pass now leaves a list alone while
   one of its entries is being edited (the other rows are greyed out until
   you save or cancel, since they may be out of date), and text typed into
-  an add box survives a redraw. An edit is saved to the entry you opened
-  even if the pass reordered the list in the meantime.
+  an add box survives a redraw until the entry is added. An edit is saved to
+  the entry you opened even if the pass reordered the list in the meantime.
 - The spoiler block under Perspectives & Secrets no longer snaps shut when
   the list is redrawn.
 - **Parts of the panel were unreadable on light themes.** The stylesheet
