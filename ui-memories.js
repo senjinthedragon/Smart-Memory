@@ -26,6 +26,9 @@
  * updateLongTermUI    - re-renders the long-term memories list and entity panel
  * renderMemoriesList  - renders the long-term memories list with edit/delete controls
  * updateSessionUI     - re-renders the session memory list
+ *
+ * Both lists are drawn by one function, renderMemoryList. A list hands it a
+ * description of what is its own (MemoryList): storage, button classes, texts.
  */
 
 import { saveSettingsDebounced } from '../../../../script.js';
@@ -121,24 +124,50 @@ export function initTypePickers() {
 }
 
 /**
- * Re-renders the session memory list with per-entry edit and delete buttons.
- * Shows a placeholder when no session memories exist yet.
+ * What the two memory lists do the same way: the rows with their badges, the
+ * retired toggle, the link to the replacing memory, jump to source, the
+ * inline editor, delete and the add form. A list describes what is its own:
+ *
+ * @typedef {object} MemoryList
+ * @property {string} list - Selector of the list element.
+ * @property {string} suffix - Last part of the button classes (`sm_edit_<suffix>` and so on); the stylesheet uses them.
+ * @property {string[]} types - The types the add form offers.
+ * @property {string} empty - Text shown when nothing is stored.
+ * @property {string} placeholder - Placeholder of the add field.
+ * @property {string} expiration - Expiration of a memory that has none, and of one added by hand.
+ * @property {function(): Array} load - The stored memories.
+ * @property {function(Array): (void|Promise<void>)} save - Stores them.
+ * @property {function(): Promise<void>} inject - Puts the tier into the prompt again.
+ * @property {function(string): Promise<boolean>} remove - Deletes the memory with this id; false when nothing was deleted.
+ * @property {function(object=): void} redraw - Draws the list again from what is stored.
+ * @property {function(object): boolean} canJump - Whether a memory's source messages are in the open chat.
+ * @property {function(string): object} relevance - persona_relevance and intimacy_relevance of a memory added by hand.
+ * @property {function(): (string|null)} entityCharacter - The character whose entity panel shows this list's entities.
+ */
+
+/**
+ * Draws a memory list.
+ * @param {MemoryList} tier
+ * @param {Array} memories - What is stored, in stored order.
  * @param {{background?: boolean}} [options] - `background`: wait if the user has an editor open.
  */
-export function updateSessionUI(options) {
-  const memories = loadSessionMemories();
-  const $list = $('#sm_session_list');
+function renderMemoryList(tier, memories, options) {
+  const $list = $(tier.list);
   if (waitsForEditor($list, options)) return;
   $list.empty();
 
   if (memories.length === 0) {
-    $list.append('<div class="sm_no_char">No session memories yet.</div>');
+    $list.append(`<div class="sm_no_char">${escapeHtml(tier.empty)}</div>`);
   }
 
-  const sortedSession = [...memories].sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
-  const hasRetiredSession = sortedSession.some((m) => m.superseded_by);
+  // Rows are found again by the memory's id, never by their position: the
+  // list is shown in time order, stored in another, and a memory pass can
+  // change both while an editor is open.
+  const sorted = [...memories].sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
+  const idOf = (el) => String($(el).closest('.sm_memory_item').attr('data-memory-id') ?? '');
 
-  if (hasRetiredSession) {
+  // "Show retired" toggle - only rendered when retired memories exist.
+  if (sorted.some((m) => m.superseded_by)) {
     const $toggle = $(
       '<button class="sm_toggle_retired menu_button" style="margin-bottom:6px;font-size:0.8em;">' +
         '<i class="fa-solid fa-eye-slash"></i> Show retired memories</button>',
@@ -153,10 +182,7 @@ export function updateSessionUI(options) {
     });
   }
 
-  sortedSession.forEach((mem) => {
-    // Display order is sorted by ts, but edit/delete index into the stored
-    // (unsorted) array, so use the position in that array, not the sorted one.
-    const idx = memories.indexOf(mem);
+  sorted.forEach((mem) => {
     const isRetired = Boolean(mem.superseded_by);
     const hasConflict = Array.isArray(mem.contradicts) && mem.contradicts.length > 0;
     const retiredClass = isRetired ? ' sm_memory_retired' : '';
@@ -172,19 +198,19 @@ export function updateSessionUI(options) {
 
     const importance = importanceLevel(mem);
     const importanceDots = '●'.repeat(importance);
-    const expiration = escapeHtml(mem.expiration ?? 'session');
+    const expiration = escapeHtml(mem.expiration ?? tier.expiration);
     const $item = $(`
-            <div class="sm_memory_item${retiredClass}" data-index="${idx}" data-memory-id="${escapeHtml(mem.id)}" ${isRetired ? 'style="display:none"' : ''}>
+            <div class="sm_memory_item${retiredClass}" data-memory-id="${escapeHtml(mem.id)}" ${isRetired ? 'style="display:none"' : ''}>
                 <span class="sm_memory_type sm_type_${escapeHtml(mem.type)}">${escapeHtml(mem.type)}</span>
                 <span class="sm_memory_importance sm_importance_${importance}" title="Importance ${importance}/3">${importanceDots}</span>
                 <span class="sm_memory_expiration sm_expiration_${expiration}" title="Expires: ${expiration}">${expiration}</span>
                 ${retiredBadge}${supersededByLink}${conflictBadge}
                 <span class="sm_memory_text">${$('<div>').text(mem.content).html()}</span>
-                ${jumpToSourceButton(mem)}
-                <button class="sm_edit_session_memory menu_button" data-index="${idx}" title="Edit this memory" ${isRetired ? 'style="display:none"' : ''}>
+                ${tier.canJump(mem) ? jumpToSourceButton(mem) : ''}
+                <button class="sm_edit_${tier.suffix} menu_button" title="Edit this memory" ${isRetired ? 'style="display:none"' : ''}>
                     <i class="fa-solid fa-pencil"></i>
                 </button>
-                <button class="sm_delete_session_memory menu_button" data-index="${idx}" title="Delete this memory">
+                <button class="sm_delete_${tier.suffix} menu_button" title="Delete this memory">
                     <i class="fa-solid fa-trash-can"></i>
                 </button>
             </div>
@@ -198,7 +224,8 @@ export function updateSessionUI(options) {
     if (!targetId) return;
     const $target = findByAttr($list.find('.sm_memory_item'), 'data-memory-id', targetId);
     if (!$target.length) return;
-    // Ensure the target is visible - if it is also retired, make sure retired items are shown.
+    // The target is normally an active memory and visible. If it has been
+    // retired as well, show the retired entries first.
     if (!$target.is(':visible')) {
       $list.find('.sm_memory_item.sm_memory_retired').show();
       $list
@@ -236,62 +263,66 @@ export function updateSessionUI(options) {
     }, 300);
   });
 
-  $list.find('.sm_edit_session_memory').on('click', async function () {
-    const idx = parseInt($(this).data('index'), 10);
+  // What follows a change to the stored list: the tier goes into the prompt
+  // again, in unified mode the single block is rebuilt, and the token bar
+  // shows the new size.
+  const afterChange = async () => {
+    await tier.inject();
+    maybeInjectUnified();
+    updateTokenDisplay();
+  };
+
+  $list.find(`.sm_edit_${tier.suffix}`).on('click', function () {
+    const memId = idOf(this);
     const $item = $(this).closest('.sm_memory_item');
     const $textSpan = $item.find('.sm_memory_text');
-    const current = loadSessionMemories();
-    if (!current[idx]) return;
-    // The memory is found again by id when it is saved: a memory pass can
-    // reorder the list while the editor is open.
-    const memId = current[idx].id;
+    const mem = tier.load().find((m) => m.id === memId);
+    if (!mem) return;
 
     // Replace text span with an inline textarea for editing.
-    const $textarea = $('<textarea class="sm_memory_edit_input">').val(current[idx].content);
+    const $textarea = $('<textarea class="sm_memory_edit_input">').val(mem.content);
     $textSpan.replaceWith($textarea);
     $textarea.trigger('focus');
 
     // Swap edit/delete buttons with save/cancel.
     $(this).hide();
-    $item.find('.sm_delete_session_memory').hide();
+    $item.find(`.sm_delete_${tier.suffix}`).hide();
     const $save = $(
-      '<button class="sm_save_session_memory menu_button" title="Save">Save</button>',
+      `<button class="sm_save_${tier.suffix} menu_button" title="Save">Save</button>`,
     );
     const $cancel = $(
-      '<button class="sm_cancel_session_memory menu_button" title="Cancel">Cancel</button>',
+      `<button class="sm_cancel_${tier.suffix} menu_button" title="Cancel">Cancel</button>`,
     );
     $item.append($save, $cancel);
 
     $save.on('click', async () => {
       const newContent = $textarea.val().trim();
       if (!newContent) return;
-      const memories = loadSessionMemories();
-      const target = memories.find((m) => m.id === memId);
+      const stored = tier.load();
+      const target = stored.find((m) => m.id === memId);
       // Gone: a pass merged it into another memory while it was being edited.
       if (target) {
         target.content = newContent;
-        await saveSessionMemories(memories);
-        await injectSessionMemories();
+        await tier.save(stored);
+        await afterChange();
       } else {
         toastr.warning(
           'That memory no longer exists: a memory pass replaced it while you were editing.',
           'Smart Memory',
         );
       }
-      updateSessionUI();
+      tier.redraw();
     });
 
-    $cancel.on('click', () => updateSessionUI());
+    $cancel.on('click', () => tier.redraw());
   });
 
-  $list.find('.sm_delete_session_memory').on('click', async function () {
-    const memId = String($(this).closest('.sm_memory_item').attr('data-memory-id') ?? '');
-    const idx = loadSessionMemories().findIndex((m) => m.id === memId);
-    if (!(await deleteSessionMemory(idx))) return;
+  $list.find(`.sm_delete_${tier.suffix}`).on('click', async function () {
+    if (!(await tier.remove(idOf(this)))) return;
     maybeInjectUnified();
-    updateSessionUI();
+    tier.redraw();
     // The entity it mentioned has one memory less.
-    updateEntityPanel(getSelectedCharacterName());
+    updateEntityPanel(tier.entityCharacter());
     updateTokenDisplay();
   });
 
@@ -299,11 +330,11 @@ export function updateSessionUI(options) {
   const restoreAddForm = replaceAddForm($list);
   const $addForm = $(`
     <div class="sm_add_memory_form">
-      <input type="text" class="sm_add_memory_input" placeholder="New session memory...">
+      <input type="text" class="sm_add_memory_input" placeholder="${escapeHtml(tier.placeholder)}">
       <button class="sm_add_memory_btn menu_button" title="Add memory">Add</button>
     </div>
   `);
-  $addForm.prepend(buildTypePicker(SESSION_TYPES));
+  $addForm.prepend(buildTypePicker(tier.types));
   $list.after($addForm);
   restoreAddForm($addForm);
 
@@ -311,30 +342,54 @@ export function updateSessionUI(options) {
     const type = $addForm.find('.sm-type-picker').attr('data-value');
     const content = $addForm.find('.sm_add_memory_input').val().trim();
     if (!content) return;
-    const memories = loadSessionMemories();
-    memories.push({
+    const stored = tier.load();
+    stored.push({
       // A stored id is required: without one a new random id is made up on
       // every load, and anything that looks the memory up by id cannot find it.
       id: generateMemoryId(),
       type,
       content,
       importance: 2,
-      expiration: 'session',
+      expiration: tier.expiration,
       ts: Date.now(),
       consolidated: true,
       confidence: 1.0,
-      persona_relevance: 1,
-      intimacy_relevance: 1,
+      ...tier.relevance(type),
       retrieval_count: 0,
       last_confirmed_ts: Date.now(),
     });
-    await saveSessionMemories(memories);
-    await injectSessionMemories();
+    await tier.save(stored);
+    await afterChange();
     // Stored: the field is emptied, or the redraw would carry the text over
     // as if it were still being typed.
     $addForm.find('.sm_add_memory_input').val('');
-    updateSessionUI();
+    tier.redraw();
   });
+}
+
+const SESSION_LIST = {
+  list: '#sm_session_list',
+  suffix: 'session_memory',
+  types: SESSION_TYPES,
+  empty: 'No session memories yet.',
+  placeholder: 'New session memory...',
+  expiration: 'session',
+  load: loadSessionMemories,
+  save: saveSessionMemories,
+  inject: injectSessionMemories,
+  remove: (id) => deleteSessionMemory(loadSessionMemories().findIndex((m) => m.id === id)),
+  redraw: (options) => updateSessionUI(options),
+  canJump: () => true,
+  relevance: () => ({ persona_relevance: 1, intimacy_relevance: 1 }),
+  entityCharacter: getSelectedCharacterName,
+};
+
+/**
+ * Re-renders the session memory list from chatMetadata.
+ * @param {{background?: boolean}} [options] - `background`: wait if the user has an editor open.
+ */
+export function updateSessionUI(options) {
+  renderMemoryList(SESSION_LIST, loadSessionMemories(), options);
 }
 
 /**
@@ -345,208 +400,41 @@ export function updateSessionUI(options) {
  * @param {{background?: boolean}} [options] - `background`: wait if the user has an editor open.
  */
 export function renderMemoriesList(memories, characterName, options) {
-  const $list = $('#sm_memories_list');
-  if (waitsForEditor($list, options)) return;
-  $list.empty();
-
   if (!characterName) {
-    $list.append('<div class="sm_no_char">No character selected.</div>');
+    const $list = $('#sm_memories_list');
+    if (waitsForEditor($list, options)) return;
+    $list.empty().append('<div class="sm_no_char">No character selected.</div>');
+    // The add form of the character shown before would store into that character.
+    $list.next('.sm_add_memory_form').remove();
     return;
   }
 
-  if (memories.length === 0) {
-    $list.append('<div class="sm_no_char">No memories stored yet for this character.</div>');
-  }
-
-  const sorted = [...memories].sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
-  const hasRetired = sorted.some((m) => m.superseded_by);
-
-  // "Show retired" toggle - only rendered when retired memories exist.
-  if (hasRetired) {
-    const $toggle = $(
-      '<button class="sm_toggle_retired menu_button" style="margin-bottom:6px;font-size:0.8em;">' +
-        '<i class="fa-solid fa-eye-slash"></i> Show retired memories</button>',
-    );
-    $list.append($toggle);
-    $toggle.on('click', function () {
-      const showing = $list.find('.sm_memory_item.sm_memory_retired').first().is(':visible');
-      $list.find('.sm_memory_item.sm_memory_retired').toggle(!showing);
-      $(this).html(
-        `<i class="fa-solid ${showing ? 'fa-eye-slash' : 'fa-eye'}"></i> ${showing ? 'Show' : 'Hide'} retired memories`,
-      );
-    });
-  }
-
-  sorted.forEach((mem, idx) => {
-    const isRetired = Boolean(mem.superseded_by);
-    const hasConflict = Array.isArray(mem.contradicts) && mem.contradicts.length > 0;
-    const retiredClass = isRetired ? ' sm_memory_retired' : '';
-    const retiredBadge = isRetired
-      ? '<span class="sm_memory_retired_badge" title="This memory was superseded by a newer fact">retired</span>'
-      : '';
-    const supersededByLink = isRetired
-      ? `<button class="sm_superseded_by_link menu_button" data-superseded-by="${escapeHtml(mem.superseded_by)}" title="Jump to the memory that replaced this one">→ superseded by</button>`
-      : '';
-    const conflictBadge = hasConflict
-      ? `<span class="sm_memory_conflict_badge" title="This memory conflicts with ${mem.contradicts.length} other ${mem.contradicts.length === 1 ? 'memory' : 'memories'} - run the continuity checker to review"><i class="fa-solid fa-triangle-exclamation"></i></span>`
-      : '';
-
-    const importance = importanceLevel(mem);
-    const importanceDots = '●'.repeat(importance);
-    const expiration = escapeHtml(mem.expiration ?? 'permanent');
-    const $item = $(`
-            <div class="sm_memory_item${retiredClass}" data-index="${idx}" data-memory-id="${escapeHtml(mem.id)}" ${isRetired ? 'style="display:none"' : ''}>
-                <span class="sm_memory_type sm_type_${escapeHtml(mem.type)}">${escapeHtml(mem.type)}</span>
-                <span class="sm_memory_importance sm_importance_${importance}" title="Importance ${importance}/3">${importanceDots}</span>
-                <span class="sm_memory_expiration sm_expiration_${expiration}" title="Expires: ${expiration}">${expiration}</span>
-                ${retiredBadge}${supersededByLink}${conflictBadge}
-                <span class="sm_memory_text">${$('<div>').text(mem.content).html()}</span>
-                ${mem.source_chat_id === getContext().chatId ? jumpToSourceButton(mem) : ''}
-                <button class="sm_edit_memory menu_button" data-memory-id="${escapeHtml(mem.id)}" title="Edit this memory" ${isRetired ? 'style="display:none"' : ''}>
-                    <i class="fa-solid fa-pencil"></i>
-                </button>
-                <button class="sm_delete_memory menu_button" data-memory-id="${escapeHtml(mem.id)}" title="Delete this memory">
-                    <i class="fa-solid fa-trash-can"></i>
-                </button>
-            </div>
-        `);
-    $list.append($item);
-  });
-
-  // Jump-to-replacement handler for "→ superseded by" links.
-  $list.find('.sm_superseded_by_link').on('click', function () {
-    const targetId = $(this).data('superseded-by');
-    if (!targetId) return;
-    const $target = findByAttr($list.find('.sm_memory_item'), 'data-memory-id', targetId);
-    if (!$target.length) return;
-    // Target is an active (non-retired) memory, so it should already be visible.
-    // If it happens to be retired too, show retired entries first.
-    if (!$target.is(':visible')) {
-      $list.find('.sm_memory_item.sm_memory_retired').show();
-      $list
-        .find('.sm_toggle_retired')
-        .html('<i class="fa-solid fa-eye"></i> Hide retired memories');
-    }
-    $target[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
-    $target.addClass('sm_memory_highlight');
-    setTimeout(() => $target.removeClass('sm_memory_highlight'), 1500);
-  });
-
-  $list.find('.sm_jump_source').on('click', function () {
-    const startIdx = parseInt($(this).data('source-start'), 10);
-    const endIdx = parseInt($(this).data('source-end'), 10);
-    const $startMsg = $(`#chat .mes[mesid="${startIdx}"]`);
-    if (!$startMsg.length) return;
-    // Close the extensions panel so the chat is visible when the scroll lands.
-    if ($('#rm_extensions_block').hasClass('openDrawer')) {
-      $('#extensions-settings-button .drawer-toggle').trigger('click');
-    }
-    // Scroll to the first message in the source range.
-    setTimeout(() => {
-      const $chat = $('#chat');
-      const scrollTarget = $startMsg.offset().top - $chat.offset().top + $chat.scrollTop();
-      $chat.animate({ scrollTop: scrollTarget }, 400);
-      // Flash all messages in the range so the user can see what produced this memory.
-      const FLASH_DURATION_MS = 2400; // 3 pulses × 0.8 s each
-      for (let i = startIdx; i <= endIdx; i++) {
-        const $m = $(`#chat .mes[mesid="${i}"]`);
-        if ($m.length) {
-          $m.addClass('sm_source_flash');
-          setTimeout(() => $m.removeClass('sm_source_flash'), FLASH_DURATION_MS);
-        }
-      }
-    }, 300);
-  });
-
-  $list.find('.sm_edit_memory').on('click', function () {
-    const memId = $(this).data('memory-id');
-    const $item = $(this).closest('.sm_memory_item');
-    const $textSpan = $item.find('.sm_memory_text');
-    const current = loadCharacterMemories(characterName);
-    const mem = current.find((m) => m.id === memId);
-    if (!mem) return;
-
-    // Replace text span with an inline textarea for editing.
-    const $textarea = $('<textarea class="sm_memory_edit_input">').val(mem.content);
-    $textSpan.replaceWith($textarea);
-    $textarea.trigger('focus');
-
-    // Swap edit/delete buttons with save/cancel.
-    $(this).hide();
-    $item.find('.sm_delete_memory').hide();
-    const $save = $('<button class="sm_save_memory menu_button" title="Save">Save</button>');
-    const $cancel = $(
-      '<button class="sm_cancel_memory menu_button" title="Cancel">Cancel</button>',
-    );
-    $item.append($save, $cancel);
-
-    $save.on('click', () => {
-      const newContent = $textarea.val().trim();
-      if (!newContent) return;
-      const memories = loadCharacterMemories(characterName);
-      const target = memories.find((m) => m.id === memId);
-      if (!target) return;
-      target.content = newContent;
-      saveCharacterMemories(characterName, memories);
-      saveSettingsDebounced();
-      injectMemories(characterName).catch(console.error);
-      renderMemoriesList(loadCharacterMemories(characterName), characterName);
-    });
-
-    $cancel.on('click', () =>
-      renderMemoriesList(loadCharacterMemories(characterName), characterName),
-    );
-  });
-
-  $list.find('.sm_delete_memory').on('click', async function () {
-    const memId = String($(this).data('memory-id') ?? '');
-    if (!(await deleteCharacterMemory(characterName, memId))) return;
-    maybeInjectUnified();
-    renderMemoriesList(loadCharacterMemories(characterName), characterName);
-    // The entity it mentioned has one memory less.
-    updateEntityPanel(characterName);
-    updateTokenDisplay();
-  });
-
-  // Add memory form at the bottom of the list.
-  const restoreAddForm = replaceAddForm($list);
-  const $addForm = $(`
-    <div class="sm_add_memory_form">
-      <input type="text" class="sm_add_memory_input" placeholder="New memory...">
-      <button class="sm_add_memory_btn menu_button" title="Add memory">Add</button>
-    </div>
-  `);
-  $addForm.prepend(buildTypePicker(MEMORY_TYPES));
-  $list.after($addForm);
-  restoreAddForm($addForm);
-
-  $addForm.find('.sm_add_memory_btn').on('click', () => {
-    const type = $addForm.find('.sm-type-picker').attr('data-value');
-    const content = $addForm.find('.sm_add_memory_input').val().trim();
-    if (!content) return;
-    const memories = loadCharacterMemories(characterName);
-    memories.push({
-      // A stored id is required: without one a new random id is made up on
-      // every load, and anything that looks the memory up by id cannot find it.
-      id: generateMemoryId(),
-      type,
-      content,
-      importance: 2,
+  renderMemoryList(
+    {
+      list: '#sm_memories_list',
+      suffix: 'memory',
+      types: MEMORY_TYPES,
+      empty: 'No memories stored yet for this character.',
+      placeholder: 'New memory...',
       expiration: 'permanent',
-      ts: Date.now(),
-      consolidated: true,
-      confidence: 1.0,
-      persona_relevance: type === 'relationship' ? 3 : 1,
-      intimacy_relevance: type === 'preference' ? 3 : 1,
-      retrieval_count: 0,
-      last_confirmed_ts: Date.now(),
-    });
-    saveCharacterMemories(characterName, memories);
-    saveSettingsDebounced();
-    injectMemories(characterName).catch(console.error);
-    // Stored: the field is emptied, or the redraw would carry the text over
-    // as if it were still being typed.
-    $addForm.find('.sm_add_memory_input').val('');
-    renderMemoriesList(loadCharacterMemories(characterName), characterName);
-  });
+      load: () => loadCharacterMemories(characterName),
+      save: (stored) => {
+        saveCharacterMemories(characterName, stored);
+        saveSettingsDebounced();
+      },
+      inject: () => injectMemories(characterName),
+      remove: (id) => deleteCharacterMemory(characterName, id),
+      redraw: (redrawOptions) =>
+        renderMemoriesList(loadCharacterMemories(characterName), characterName, redrawOptions),
+      // A long-term memory can come from any chat with this character.
+      canJump: (mem) => mem.source_chat_id === getContext().chatId,
+      relevance: (type) => ({
+        persona_relevance: type === 'relationship' ? 3 : 1,
+        intimacy_relevance: type === 'preference' ? 3 : 1,
+      }),
+      entityCharacter: () => characterName,
+    },
+    memories,
+    options,
+  );
 }

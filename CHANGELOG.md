@@ -646,6 +646,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (storage, prompts, limits). Session memory gains what only long-term had:
   a memory can no longer retire itself, and a consolidated entry written
   from several others gets a source range.
+- **The long-term and the session list in the panel are drawn by one
+  function.** They were two copies of 200 lines that differed in small,
+  accidental ways. Three things change with it: saving an edit of a
+  long-term memory that a pass removed in the meantime now says so instead
+  of doing nothing, editing or adding a memory refreshes the token bar and
+  the unified block right away, and with no character selected the add form
+  of the previous character is gone.
 - **The display code is split by what the panel shows.** `ui.js` was 2,100
   lines. The long-term and session lists moved to `ui-memories.js`, the
   story lists (summary, canon, relationships, scenes, arcs, profiles,
