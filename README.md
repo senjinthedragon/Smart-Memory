@@ -78,7 +78,7 @@ A small bar in the settings panel shows how many tokens each memory tier is curr
 
 When a tier is actively trimming content to fit its budget, its segment on the bar shows a red strip along the bottom edge. Hovering over the segment shows how many tokens were dropped. This is your signal to consider raising that tier's injection budget in the settings - or lowering another tier's budget to free up room.
 
-**Auto-tune budgets** adjusts tier budgets automatically based on observed demand. After each injection pass it measures how many tokens each tier actually needed, then sets the budget to that amount plus 15% headroom - enough to stay comfortable without wasting context on unused space. Budgets are never reduced below their defaults, only grown. In group chats it tracks the highest demand seen across all characters in the session, so budgets are sized for the most memory-heavy character rather than whichever one injected last. Enabling auto-tune applies immediately using whatever data has already been collected; after that it re-tunes after every injection pass.
+**Auto-tune budgets** adjusts tier budgets automatically based on observed demand. After each injection pass it measures how many tokens each tier actually needed and adds 15% headroom - enough to stay comfortable without wasting context on unused space. In simple mode the total you set stays exactly where it is: tiers that need less than they have give their unused tokens to tiers that are trimming, and if all tiers together need more than the total, each is cut by the same proportion. In advanced mode there is no total to keep: each tier is set to what it needs, and never below its default. In group chats it tracks the highest demand seen across all characters in the session, so budgets are sized for the most memory-heavy character rather than whichever one injected last. Enabling auto-tune applies immediately using whatever data has already been collected; after that it re-tunes after every injection pass.
 
 ### Long-term Memory - Persistent Facts
 
@@ -420,7 +420,7 @@ Switching from simple to advanced never overwrites your values - the advanced co
 
 | Setting           | Default | Description                                                                                                                                                                                                                                                             |
 | ----------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Auto-tune budgets | Off     | Automatically adjusts per-tier injection budgets based on observed demand. Each tier's budget is set to its actual usage plus 15% headroom. Budgets never drop below their defaults. In group chats, budgets are sized for the most memory-heavy character seen this session |
+| Auto-tune budgets | Off     | Automatically adjusts per-tier injection budgets based on observed demand. Each tier is sized to its actual usage plus 15% headroom. In simple mode the total stays fixed and budget moves from tiers with room to spare to tiers that are trimming; in advanced mode tiers only grow and never drop below their defaults. In group chats, budgets are sized for the most memory-heavy character seen this session |
 
 ### Hardware Profile
 

@@ -450,6 +450,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the list is ordered by that date. Stored values left by the old
   behaviour are corrected as passes run. The entity timeline is ordered by
   one clock as well.
+- **The memory context budget slider did not add up.** The nine tiers were
+  each rounded on their own from shares that summed to 103%, so a slider
+  set to 3800 produced 4000 tokens of budgets and showed 4000 after a
+  reload. The tiers now add up to exactly what the slider says, for every
+  position, and no tier is set below what its own slider allows.
+- **Auto-tune let the total creep upward in simple mode.** It took the
+  current sum as the limit and then raised every tier to at least its
+  default, so the sum could end up above the limit, and that larger sum
+  was the limit the next time. With a total set below the defaults it
+  never held at all. Auto-tune now keeps the total exactly: tiers that
+  need less give their unused budget to tiers that are trimming, as the
+  tooltip always said, and when all tiers together need more than the
+  total, each is cut by the same proportion. Advanced mode is unchanged.
 
 ### Changed
 
@@ -536,6 +549,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before a break is accepted, not counting the exchange that triggers the
   break. Memorize Chat follows the same rule and no longer summarises the
   still-open scene twice when play continues afterwards.
+- **The budget slider splits the total in the proportions of the default
+  budgets.** The old split came from a separate list that had not followed
+  the defaults (story arcs were raised to 700 since), so moving the slider
+  away from its starting position and back did not return the default
+  budgets. It does now. Compared to before, the slider gives story arcs
+  and canon a larger share and long-term and session memories a smaller
+  one. The slider moves in steps of 50.
 
 ## [1.8.3] - 2026-10-01
 

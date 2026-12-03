@@ -23,7 +23,8 @@
  *
  * TUNABLE_TIERS            - the tiers auto-tune adjusts, with their setting keys and slider ids
  * totalBudgetFromSettings  - sum of all per-tier budgets
- * applyTotalBudget         - splits a total across the tiers in fixed proportions
+ * splitBudget              - splits a total by weights into steps of 50 that add up exactly
+ * applyTotalBudget         - splits a total across the tiers in the proportions of their defaults
  * reinjectAfterBudgetChange - re-injects every tier and refreshes the token bar
  * autoTuneBudgets          - moves budget from tiers with headroom to tiers that trim
  */
@@ -55,60 +56,6 @@ import { maybeInjectUnified } from './unified-inject.js';
 import { getTierHWStats, clearTierStats } from './trim-stats.js';
 import { updateTokenDisplay } from './ui.js';
 
-// Fixed proportions for the simplified total-budget slider. Each value is a
-// fraction of the total that gets allocated to that tier. Must sum to 1.0.
-const BUDGET_RATIOS = {
-  longterm: 0.16,
-  session: 0.13,
-  scenes: 0.1,
-  arcs: 0.13,
-  canon: 0.18,
-  profiles: 0.13,
-  relationships: 0.08,
-  epistemic: 0.06,
-  state_ledger: 0.06,
-};
-
-/**
- * Returns the sum of all per-tier inject budgets from current settings.
- * Used to initialise the simplified slider from existing advanced values.
- * @param {Object} s - Settings object.
- * @returns {number}
- */
-export function totalBudgetFromSettings(s) {
-  return (
-    (s.longterm_inject_budget ?? 500) +
-    (s.session_inject_budget ?? 400) +
-    (s.scene_inject_budget ?? 300) +
-    (s.arcs_inject_budget ?? 700) +
-    (s.canon_inject_budget ?? 800) +
-    (s.profiles_inject_budget ?? 400) +
-    (s.relationships_inject_budget ?? 250) +
-    (s.epistemic_inject_budget ?? 200) +
-    (s.state_ledger_inject_budget ?? 200)
-  );
-}
-
-/**
- * Distributes a total token budget across tiers using BUDGET_RATIOS and
- * writes the results directly into the settings object. Rounds to nearest 50
- * to match the step granularity of the individual sliders.
- * @param {number} total
- * @param {Object} s - Settings object (mutated in place).
- */
-export function applyTotalBudget(total, s) {
-  const snap = (v) => Math.max(50, Math.round(v / 50) * 50);
-  s.longterm_inject_budget = snap(total * BUDGET_RATIOS.longterm);
-  s.session_inject_budget = snap(total * BUDGET_RATIOS.session);
-  s.scene_inject_budget = snap(total * BUDGET_RATIOS.scenes);
-  s.arcs_inject_budget = snap(total * BUDGET_RATIOS.arcs);
-  s.canon_inject_budget = snap(total * BUDGET_RATIOS.canon);
-  s.profiles_inject_budget = snap(total * BUDGET_RATIOS.profiles);
-  s.relationships_inject_budget = snap(total * BUDGET_RATIOS.relationships);
-  s.epistemic_inject_budget = snap(total * BUDGET_RATIOS.epistemic);
-  s.state_ledger_inject_budget = snap(total * BUDGET_RATIOS.state_ledger);
-}
-
 /**
  * Re-injects all memory tiers using the current budget settings and refreshes
  * the token bar. Called after any budget slider change so the trim indicators
@@ -135,19 +82,21 @@ export async function reinjectAfterBudgetChange(characterName) {
   updateTokenDisplay();
 }
 
-// Minimum budget any tier will be reduced to during auto-tune, and the headroom
-// multiplier applied above actual demand so the next message doesn't immediately
-// hit the limit again.
+// Minimum budget any tier will be reduced to during auto-tune in advanced
+// mode, and the headroom multiplier applied above actual demand so the next
+// message doesn't immediately hit the limit again.
 const AUTO_TUNE_FLOOR = 50;
 const AUTO_TUNE_HEADROOM = 1.15;
 
-// Maps each tunable tier to its settings key and DOM element IDs.
+// Maps each tunable tier to its settings key and DOM element IDs. `min` is the
+// lowest value the tier's own slider allows.
 // Short-term is excluded - it self-corrects via regeneration rather than budget tuning.
 export const TUNABLE_TIERS = [
   {
     promptKey: PROMPT_KEY_LONG,
     setting: 'longterm_inject_budget',
     defaultBudget: 500,
+    min: 100,
     slider: 'sm_longterm_inject_budget',
     display: 'sm_longterm_inject_budget_value',
     fmt: (v) => String(v),
@@ -156,6 +105,7 @@ export const TUNABLE_TIERS = [
     promptKey: PROMPT_KEY_SESSION,
     setting: 'session_inject_budget',
     defaultBudget: 400,
+    min: 100,
     slider: 'sm_session_inject_budget',
     display: 'sm_session_inject_budget_value',
     fmt: (v) => String(v),
@@ -164,6 +114,7 @@ export const TUNABLE_TIERS = [
     promptKey: PROMPT_KEY_CANON,
     setting: 'canon_inject_budget',
     defaultBudget: 800,
+    min: 100,
     slider: 'sm_canon_inject_budget',
     display: 'sm_canon_inject_budget_value',
     fmt: (v) => String(v),
@@ -172,6 +123,7 @@ export const TUNABLE_TIERS = [
     promptKey: PROMPT_KEY_SCENES,
     setting: 'scene_inject_budget',
     defaultBudget: 300,
+    min: 100,
     slider: 'sm_scene_inject_budget',
     display: 'sm_scene_inject_budget_value',
     fmt: (v) => String(v),
@@ -180,6 +132,7 @@ export const TUNABLE_TIERS = [
     promptKey: PROMPT_KEY_ARCS,
     setting: 'arcs_inject_budget',
     defaultBudget: 700,
+    min: 100,
     slider: 'sm_arcs_inject_budget',
     display: 'sm_arcs_inject_budget_value',
     fmt: (v) => String(v),
@@ -188,6 +141,7 @@ export const TUNABLE_TIERS = [
     promptKey: PROMPT_KEY_PROFILES,
     setting: 'profiles_inject_budget',
     defaultBudget: 400,
+    min: 100,
     slider: 'sm_profiles_inject_budget',
     display: 'sm_profiles_inject_budget_value',
     fmt: (v) => `${v} tokens`,
@@ -196,6 +150,7 @@ export const TUNABLE_TIERS = [
     promptKey: PROMPT_KEY_RELATIONSHIPS,
     setting: 'relationships_inject_budget',
     defaultBudget: 250,
+    min: 50,
     slider: 'sm_relationships_inject_budget',
     display: 'sm_relationships_inject_budget_value',
     fmt: (v) => String(v),
@@ -204,6 +159,7 @@ export const TUNABLE_TIERS = [
     promptKey: PROMPT_KEY_EPISTEMIC,
     setting: 'epistemic_inject_budget',
     defaultBudget: 200,
+    min: 50,
     slider: 'sm_epistemic_inject_budget',
     display: 'sm_epistemic_inject_budget_value',
     fmt: (v) => String(v),
@@ -212,16 +168,98 @@ export const TUNABLE_TIERS = [
     promptKey: PROMPT_KEY_STATE_LEDGER,
     setting: 'state_ledger_inject_budget',
     defaultBudget: 200,
+    min: 50,
     slider: 'sm_state_ledger_inject_budget',
     display: 'sm_state_ledger_inject_budget_value',
     fmt: (v) => String(v),
   },
 ];
 
+// Budgets move in steps of this size, like the per-tier sliders.
+const BUDGET_STEP = 50;
+
+/**
+ * Returns the sum of all per-tier inject budgets from current settings. In
+ * simple mode this sum is the total the user chose: there is no separate
+ * stored total, so everything that changes tier budgets there has to keep the
+ * sum where it was.
+ * @param {Object} s - Settings object.
+ * @returns {number}
+ */
+export function totalBudgetFromSettings(s) {
+  return TUNABLE_TIERS.reduce((sum, tier) => sum + (s[tier.setting] ?? tier.defaultBudget), 0);
+}
+
+/**
+ * Splits a total in proportion to the given weights, in steps of 50, so that
+ * the parts add up to the total exactly (largest remainder method). Rounding
+ * each part on its own does not: nine parts rounded to 50 can be off by
+ * several hundred.
+ *
+ * @param {number} total - Rounded to a step of 50, and raised to the sum of the minimums if lower.
+ * @param {number[]} weights - One per part; only their proportions matter.
+ * @param {number[]} mins - Lowest allowed value per part, multiples of 50.
+ * @returns {number[]} One budget per part.
+ */
+export function splitBudget(total, weights, mins) {
+  const minUnits = mins.map((m) => Math.round(m / BUDGET_STEP));
+  const floorUnits = minUnits.reduce((a, b) => a + b, 0);
+  const units = Math.max(Math.round(total / BUDGET_STEP), floorUnits);
+  const weightSum = weights.reduce((a, b) => a + Math.max(0, b), 0);
+  const ideal = weights.map((w) =>
+    weightSum > 0 ? (units * Math.max(0, w)) / weightSum : units / weights.length,
+  );
+
+  const parts = ideal.map((x, i) => Math.max(minUnits[i], Math.floor(x)));
+  let spare = units - parts.reduce((a, b) => a + b, 0);
+  // Hand out what rounding down left over, largest remainder first.
+  const byRemainder = ideal
+    .map((x, i) => ({ i, rest: x - Math.floor(x) }))
+    .sort((a, b) => b.rest - a.rest || a.i - b.i);
+  for (let k = 0; spare > 0; k++, spare--) parts[byRemainder[k % parts.length].i]++;
+  // The minimums can push the sum over: take it back from whoever is furthest
+  // above their ideal share and can still give.
+  while (spare < 0) {
+    let pick = -1;
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i] <= minUnits[i]) continue;
+      if (pick < 0 || parts[i] - ideal[i] > parts[pick] - ideal[pick]) pick = i;
+    }
+    if (pick < 0) break;
+    parts[pick]--;
+    spare++;
+  }
+  return parts.map((u) => u * BUDGET_STEP);
+}
+
+/**
+ * Distributes a total token budget across the tiers and writes the results
+ * into the settings object. Each tier gets the share its default has of the
+ * default total, so the default total reproduces the default budgets, and
+ * the tiers always add up to the total.
+ * @param {number} total
+ * @param {Object} s - Settings object (mutated in place).
+ */
+export function applyTotalBudget(total, s) {
+  const budgets = splitBudget(
+    total,
+    TUNABLE_TIERS.map((tier) => tier.defaultBudget),
+    TUNABLE_TIERS.map((tier) => tier.min),
+  );
+  TUNABLE_TIERS.forEach((tier, i) => {
+    s[tier.setting] = budgets[i];
+  });
+}
+
 /**
  * Redistributes the per-tier token budget based on observed demand.
- * Tiers reporting unused headroom give it to tiers that are trimming.
- * The sum of all tier budgets never exceeds the current configured total.
+ *
+ * In simple mode the user has chosen a total, and the tiers always add up to
+ * exactly that total: when everything fits, each tier gets what it needs and
+ * the rest is shared out; when it does not fit, every tier is cut in
+ * proportion to what it needs. In advanced mode there is no total: each tier
+ * is set to what it needs and never below its default, and a tier with
+ * nothing to inject keeps the budget it has.
  *
  * Only runs when `auto_tune_budgets` is enabled. Safe to call after every
  * extraction pass - does nothing if no trim stats have been recorded yet
@@ -233,38 +271,51 @@ export function autoTuneBudgets(characterName) {
   const s = extension_settings[MODULE_NAME];
   if (!s.auto_tune_budgets) return;
 
-  const snap = (v, floor) => Math.max(floor ?? AUTO_TUNE_FLOOR, Math.round(v / 50) * 50);
+  const snap = (v, floor) =>
+    Math.max(floor ?? AUTO_TUNE_FLOOR, Math.round(v / BUDGET_STEP) * BUDGET_STEP);
 
-  // Compute target budget for each tier from its actual demand.
-  // Uses the high water mark so group chat budgets are sized for the greediest
-  // character seen this session, not just whichever character injected last.
-  // Tiers with no recorded stats (disabled or never injected) keep their
-  // current budget so they are not silently shrunk.
-  // The per-tier defaultBudget acts as a hard floor: auto-tune can grow a tier
-  // above its default when demand is high, but never shrinks it below, so
-  // characters with light content do not end up with sub-default budgets.
-  const targets = TUNABLE_TIERS.map((tier) => {
+  // What each tier needs, from its actual demand plus some headroom so the
+  // next message does not hit the limit at once. Uses the high water mark so
+  // group chat budgets are sized for the greediest character seen this
+  // session, not just whichever character injected last. A tier with no
+  // recorded stats (disabled or never injected) has no known demand.
+  const demands = TUNABLE_TIERS.map((tier) => {
     const stats = getTierHWStats(tier.promptKey);
-    if (!stats || stats.full === 0) {
-      return { tier, budget: s[tier.setting] };
-    }
-    return { tier, budget: snap(stats.full * AUTO_TUNE_HEADROOM, tier.defaultBudget) };
+    return stats && stats.full > 0 ? stats.full * AUTO_TUNE_HEADROOM : null;
   });
+  if (demands.every((d) => d == null)) return;
 
-  // In simple mode the user has set an explicit total budget cap; honour it by
-  // scaling targets down if they exceed it. In advanced mode each tier slider
-  // is independent and there is no user-set total, so auto-tune sets each tier
-  // to exactly what it needs without a cap constraint.
+  let budgets;
   if ((s.settings_mode ?? 'simple') === 'simple') {
+    // A tier with nothing to inject needs nothing: what it held is exactly the
+    // unused budget this function exists to move. It keeps its minimum and
+    // its share of whatever is left over, and is sized up on the first pass
+    // after it has content.
+    const needs = TUNABLE_TIERS.map((tier, i) => demands[i] ?? tier.min);
     const totalCap = totalBudgetFromSettings(s);
-    const totalTarget = targets.reduce((sum, t) => sum + t.budget, 0);
-    if (totalTarget > totalCap) {
-      const scale = totalCap / totalTarget;
-      for (const t of targets) {
-        t.budget = Math.max(snap(t.tier.defaultBudget ?? AUTO_TUNE_FLOOR), snap(t.budget * scale));
-      }
-    }
+    const spare = totalCap - needs.reduce((a, b) => a + b, 0);
+    const defaultTotal = TUNABLE_TIERS.reduce((sum, tier) => sum + tier.defaultBudget, 0);
+    // With room to spare, the rest is shared out in the tiers' usual
+    // proportions. Without, the needs themselves are the weights, which cuts
+    // every tier by the same factor.
+    const weights =
+      spare > 0
+        ? needs.map((n, i) => n + (spare * TUNABLE_TIERS[i].defaultBudget) / defaultTotal)
+        : needs;
+    budgets = splitBudget(
+      totalCap,
+      weights,
+      TUNABLE_TIERS.map((tier) => tier.min),
+    );
+  } else {
+    // No total to keep: grow a tier above its default when demand is high,
+    // but never shrink it below, so characters with light content do not end
+    // up with sub-default budgets.
+    budgets = TUNABLE_TIERS.map((tier, i) =>
+      demands[i] == null ? s[tier.setting] : snap(demands[i], tier.defaultBudget),
+    );
   }
+  const targets = TUNABLE_TIERS.map((tier, i) => ({ tier, budget: budgets[i] }));
 
   // Apply any changes and update DOM sliders.
   let changed = false;
@@ -273,11 +324,9 @@ export function autoTuneBudgets(characterName) {
       s[tier.setting] = budget;
       $(`#${tier.slider}`).val(budget);
       $(`#${tier.display}`).text(tier.fmt(budget));
-      // Invalidate stale trim stats for this tier. reinjectAfterBudgetChange fires
-      // async inject calls (injectMemories, injectSessionMemories) without awaiting
-      // them, so updateTokenDisplay may run before those Promises resolve and see
-      // the load-pass trim data rather than the fresh post-tune data. Clearing here
-      // ensures the token bar shows no trim until the next real injection reports.
+      // The trim figures of this tier belong to the old budget. They are
+      // dropped here so the token bar shows no trim until the re-injection
+      // below has reported new ones.
       clearTierStats(tier.promptKey);
       changed = true;
     }
@@ -285,6 +334,6 @@ export function autoTuneBudgets(characterName) {
 
   if (changed) {
     saveSettingsDebounced();
-    reinjectAfterBudgetChange(characterName);
+    reinjectAfterBudgetChange(characterName).catch(console.error);
   }
 }
