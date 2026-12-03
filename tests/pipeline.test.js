@@ -32,7 +32,12 @@ import {
   PROMPT_KEY_UNIFIED,
 } from '../constants.js';
 import { defaultSettings } from '../settings-defaults.js';
-import { loadCharacterMemories, isReadOnly, getReadOnlyStartIndex } from '../longterm.js';
+import {
+  loadCharacterMemories,
+  saveCharacterMemories,
+  isReadOnly,
+  getReadOnlyStartIndex,
+} from '../longterm.js';
 import { clearSessionMemories, injectSessionMemories } from '../session.js';
 import { SlashCommandParser } from './st-stub/slash-commands/SlashCommandParser.js';
 import { state, getChatCharacters } from '../pipeline-state.js';
@@ -1065,4 +1070,114 @@ test('Memorize Chat stops at a failed memory call and does not count the chunk a
   assert.ok(cutoff > 0 && cutoff < host.chat.length - 1, `cutoff ${cutoff}`);
   assert.equal(isMemorizeRunning(), false);
   assert.equal(state.extractionRunning, false);
+});
+
+// ---- Profiles on chat load ---------------------------------------------------
+
+/**
+ * Leaves the chat and comes back to it, the way switching chats in
+ * SillyTavern does: the chat and what is stored with it stay as they are.
+ */
+async function reopenChat() {
+  await eventSource.emit('CHAT_CHANGED');
+  await sleep(CHAT_CHANGE_WAIT);
+  await settle();
+}
+
+const profilesOf = (name) => host.chatMetadata[META_KEY].profiles[name];
+
+/** In another chat, Elara's long-term memory gains an entry. */
+function learnElsewhere() {
+  const memories = loadCharacterMemories('Elara');
+  memories.push({
+    ...memories[0],
+    id: 'elsewhere',
+    content: 'Elara sold the forge and went to sea.',
+  });
+  saveCharacterMemories('Elara', memories);
+}
+const HOUR = 60 * 60 * 1000;
+
+test('chat load: a profile older than the threshold is rewritten when the memories changed elsewhere', async () => {
+  await openChat(OPENING);
+  let model = scriptedModel(ANSWERS);
+  await playTurn('Tell me about the scar.', '"A forge accident. Years ago."');
+  assert.equal(tasks(model).filter((t) => t === 'profiles').length, 1);
+
+  // The chat is left for two hours, and in another chat Elara learns something.
+  profilesOf('Elara').generated_at = Date.now() - 2 * HOUR;
+  learnElsewhere();
+
+  model = scriptedModel({
+    profiles:
+      '<character_state>Elara has left the forge behind.</character_state>\n' +
+      '<world_state>The Ashwood is dangerous.</world_state>\n' +
+      '<relationship_matrix>Elara -> User: cautious trust.</relationship_matrix>',
+  });
+  await reopenChat();
+
+  assert.deepEqual(tasks(model), ['profiles']);
+  assert.match(model[0].prompt, /sold the forge and went to sea/);
+  assert.match(profilesOf('Elara').character_state, /left the forge behind/);
+  assert.ok(Date.now() - profilesOf('Elara').generated_at < HOUR, 'the profile is new');
+});
+
+test('chat load: an old profile whose memories are unchanged costs no model call', async () => {
+  await openChat(OPENING);
+  let model = scriptedModel(ANSWERS);
+  await playTurn('Tell me about the scar.', '"A forge accident. Years ago."');
+  profilesOf('Elara').generated_at = Date.now() - 2 * HOUR;
+
+  model = scriptedModel(ANSWERS);
+  await reopenChat();
+
+  assert.deepEqual(tasks(model), []);
+});
+
+test('chat load: a profile younger than the threshold is left alone even when the memories changed', async () => {
+  await openChat(OPENING);
+  let model = scriptedModel(ANSWERS);
+  await playTurn('Tell me about the scar.', '"A forge accident. Years ago."');
+  learnElsewhere();
+
+  model = scriptedModel(ANSWERS);
+  await reopenChat();
+  assert.deepEqual(tasks(model), []);
+
+  // With the slider at its lowest and the profile ten minutes old, it is due.
+  host.extension_settings[MODULE_NAME].profiles_stale_threshold_minutes = 5;
+  profilesOf('Elara').generated_at = Date.now() - 10 * 60 * 1000;
+  await reopenChat();
+  assert.deepEqual(tasks(model), ['profiles']);
+});
+
+test('chat load: a chat without profiles gets none, whatever the character remembers', async () => {
+  await openChat(OPENING);
+  let model = scriptedModel(ANSWERS);
+  await playTurn('Tell me about the scar.', '"A forge accident. Years ago."');
+  assert.ok(loadCharacterMemories('Elara').length > 0);
+
+  // A second chat with the same character, opened for the first time.
+  host.chatId = 'chat-2';
+  host.chat = makeChat(['Good morning.', '"Morning."']);
+  host.chatMetadata = {};
+  model = scriptedModel(ANSWERS);
+  await reopenChat();
+
+  assert.deepEqual(tasks(model), []);
+  assert.equal(host.chatMetadata[META_KEY]?.profiles, undefined);
+});
+
+test('chat load: profiles are not rewritten in read-only mode', async () => {
+  await openChat(OPENING);
+  let model = scriptedModel(ANSWERS);
+  await playTurn('Tell me about the scar.', '"A forge accident. Years ago."');
+  profilesOf('Elara').generated_at = Date.now() - 2 * HOUR;
+  learnElsewhere();
+  await startReadOnly();
+
+  model = scriptedModel(ANSWERS);
+  await reopenChat();
+
+  assert.deepEqual(tasks(model), []);
 });

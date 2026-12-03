@@ -35,7 +35,7 @@
  * selector in the settings panel shows the correct character's profile.
  *
  * loadProfiles         - returns stored profiles for a character from chatMetadata (null if none)
- * areProfilesStale     - true if a character's profiles are older than the configured threshold
+ * profilesOutdated     - true if a chat's profiles are older than the given age and their memories changed since
  * generateProfiles     - calls the model and saves the result; returns the profiles (skips the call when the inputs are unchanged)
  * injectProfiles       - pushes the specified character's profiles into the prompt
  * clearProfiles        - removes stored profiles and clears the injection slot
@@ -66,10 +66,6 @@ import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
 import { reportTierTrimStats } from './trim-stats.js';
 
-// Default staleness threshold: 30 minutes. Profiles generated within this
-// window are considered current and will not be regenerated on chat load.
-const DEFAULT_STALE_THRESHOLD_MS = 30 * 60 * 1000;
-
 // ---- Storage ------------------------------------------------------------
 
 /**
@@ -99,16 +95,58 @@ async function saveProfiles(profiles, characterName) {
 }
 
 /**
- * Returns true if stored profiles for the given character are older than the configured
- * threshold or do not exist yet. Used to decide whether to regenerate on chat load.
- * @param {number} [thresholdMs] - Staleness threshold in milliseconds.
- * @param {string} [characterName]
+ * The question a profile is written from, and its fingerprint. Null when the
+ * character has no memories yet: there is nothing to write a profile from.
+ * @param {string} characterName
+ * @returns {{prompt: string, inputKey: string}|null}
+ */
+function profileQuestion(characterName) {
+  // Only pass active (non-retired) memories to the profile prompt.
+  const longtermMemories = loadCharacterMemories(characterName).filter((m) => !m.superseded_by);
+  const sessionMemories = loadSessionMemories().filter((m) => !m.superseded_by);
+  if (longtermMemories.length === 0 && sessionMemories.length === 0) return null;
+
+  const ltText = formatMemoriesForPrompt(longtermMemories);
+  const sessText =
+    sessionMemories.length > 0
+      ? sessionMemories.map((m) => `[${m.type}] ${m.content}`).join('\n')
+      : '';
+
+  // Pass entity registry names for the relationship matrix. Only character and
+  // place entities are useful here - concepts and objects clutter the output.
+  const entityRegistry = loadCharacterEntityRegistry(characterName);
+  const entities = entityRegistry
+    .filter((e) => e.type === 'character' || e.type === 'place')
+    .map((e) => ({ name: e.name, type: e.type }));
+
+  const prompt = buildProfileGenerationPrompt(characterName, ltText, sessText, entities);
+  return { prompt, inputKey: hashText(prompt) };
+}
+
+/**
+ * Returns true when this chat's profiles for a character are due for a
+ * rewrite on chat load: they exist, they are older than the given age, and
+ * the memories they were written from have changed since. A character's
+ * long-term memories grow in other chats too, so the profile of a chat that
+ * was left for a while can describe someone who has moved on.
+ *
+ * A chat that has no profiles yet is never due: its first profiles come from
+ * its first memory pass, so opening a chat does not start model work that
+ * was not there before. (Regenerating on every load of a chat without
+ * profiles was removed in 1.7 for the minutes of GPU time it cost.)
+ *
+ * @param {string} characterName
+ * @param {number} olderThanMs - The "Regenerate when older than" setting, in milliseconds.
  * @returns {boolean}
  */
-export function areProfilesStale(thresholdMs = DEFAULT_STALE_THRESHOLD_MS, characterName) {
+export function profilesOutdated(characterName, olderThanMs) {
   const profiles = loadProfiles(characterName);
-  if (!profiles) return true;
-  return Date.now() - (profiles.generated_at ?? 0) > thresholdMs;
+  // Profiles from before fingerprints were stored cannot be compared. They
+  // are left to the next memory pass, which rewrites them and adds one.
+  if (!profiles?.input_key) return false;
+  if (Date.now() - (profiles.generated_at ?? 0) <= olderThanMs) return false;
+  const question = profileQuestion(characterName);
+  return question !== null && question.inputKey !== profiles.input_key;
 }
 
 // ---- Generation ---------------------------------------------------------
@@ -135,31 +173,11 @@ export async function generateProfiles(characterName, abortCheck = null, force =
   const settings = extension_settings[MODULE_NAME];
   if (!settings.profiles_enabled || !characterName) return null;
 
-  // Only pass active (non-retired) memories to the profile prompt.
-  const longtermMemories = loadCharacterMemories(characterName).filter((m) => !m.superseded_by);
-  const sessionMemories = loadSessionMemories().filter((m) => !m.superseded_by);
+  // Nothing stored yet - skip generation rather than producing empty profiles.
+  const question = profileQuestion(characterName);
+  if (!question) return null;
+  const { prompt, inputKey } = question;
 
-  if (longtermMemories.length === 0 && sessionMemories.length === 0) {
-    // Nothing stored yet - skip generation rather than producing empty profiles.
-    return null;
-  }
-
-  const ltText = formatMemoriesForPrompt(longtermMemories);
-  const sessText =
-    sessionMemories.length > 0
-      ? sessionMemories.map((m) => `[${m.type}] ${m.content}`).join('\n')
-      : '';
-
-  // Pass entity registry names for the relationship matrix. Only character and
-  // place entities are useful here - concepts and objects clutter the output.
-  const entityRegistry = loadCharacterEntityRegistry(characterName);
-  const entities = entityRegistry
-    .filter((e) => e.type === 'character' || e.type === 'place')
-    .map((e) => ({ name: e.name, type: e.type }));
-
-  const prompt = buildProfileGenerationPrompt(characterName, ltText, sessText, entities);
-
-  const inputKey = hashText(prompt);
   const stored = loadProfiles(characterName);
   if (!force && stored?.input_key === inputKey) {
     smLog('[SmartMemory] Profiles unchanged - memories and entities are the same as last time.');

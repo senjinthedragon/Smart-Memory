@@ -322,6 +322,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cache: server stopped, URL wrong, model renamed, still "Connected". The
   test now always asks the server. Its failure message no longer assumes
   Ollama.
+- **The "Regenerate when older than" slider for profiles did nothing.**
+  Regenerating profiles on chat load was removed in 1.7 because it started
+  minutes of model work on old chats, and the slider was left behind. It
+  works again, without that cost: when you open a chat, profiles older than
+  the slider says are rewritten if the character's memories have changed
+  since, for example in another chat. Unchanged memories cost no model
+  call, and a chat that has no profiles yet still gets its first ones from
+  its first memory pass. Not done in read-only mode.
 - **A rejected embedding key or a wrong model name switched embeddings off
   without a word.** Only a server that could not be reached at all raised a
   warning. When the server answered with an error (no API key, a wrong key,

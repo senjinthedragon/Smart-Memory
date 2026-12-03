@@ -73,7 +73,8 @@ import { extractArcs, injectArcs, loadArcSummaries, syncResolvedArcsToGroup } fr
 import { checkContinuity, generateRepair, injectRepair, clearRepair } from './continuity.js';
 import { getHardwareProfile } from './embeddings.js';
 import { generateCanon, injectCanon } from './canon.js';
-import { generateProfiles, injectProfiles } from './profiles.js';
+import { generateProfiles, injectProfiles, profilesOutdated } from './profiles.js';
+import { ensureCharacterMigrated } from './graph-migration.js';
 import { classifyTurn, setPassTurnType } from './memory-utils.js';
 import {
   state,
@@ -785,6 +786,49 @@ function scheduledProfileRegen(turn) {
       })
       .finally(() => stopActivityLoader(handle));
   }
+}
+
+/**
+ * Chat load: rewrites the profiles this chat already has when they are older
+ * than the "Regenerate when older than" setting and the character's memories
+ * have changed since (see profilesOutdated). Runs in the background, one
+ * member after the other, with the activity toast up while it works.
+ *
+ * Nothing happens, and nothing is shown, for a chat whose profiles are
+ * recent, were written from the memories as they are now, or do not exist.
+ */
+export function refreshStaleProfiles() {
+  const settings = getSettings();
+  if (!settings.profiles_enabled || isReadOnly()) return;
+  const olderThanMs = (settings.profiles_stale_threshold_minutes ?? 30) * 60 * 1000;
+  const due = getChatCharacters().filter((name) => {
+    // Group members other than the selected one have not been read yet in
+    // this chat load: their stored data may still be in an older format.
+    ensureCharacterMigrated(name);
+    return profilesOutdated(name, olderThanMs);
+  });
+  if (due.length === 0) return;
+
+  const chatChanged = chatSwitchGuard();
+  const inGroup = Boolean(getContext().groupId);
+  const handle = startActivityLoader(settings, 'Updating profiles...');
+  (async () => {
+    for (const name of due) {
+      if (chatChanged()) return;
+      const profiles = await generateProfiles(name, chatChanged);
+      if (!profiles || chatChanged()) continue;
+      // The scheduled regeneration counts from here.
+      state.messagesSinceLastProfileRegen = 0;
+      // In a group the prompt and the panel hold one member at a time.
+      if (inGroup && name !== state.selectedGroupCharacter) continue;
+      injectProfiles(name);
+      updateProfilesUI(profiles);
+      maybeInjectUnified();
+      updateTokenDisplay();
+    }
+  })()
+    .catch((err) => console.error('[SmartMemory] Profile refresh on chat load failed:', err))
+    .finally(() => stopActivityLoader(handle));
 }
 
 /**

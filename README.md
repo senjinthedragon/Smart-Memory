@@ -132,7 +132,7 @@ After each extraction pass, Smart Memory generates compact state snapshots from 
 - **World state** - active threads in the setting, recent developments, current scene context
 - **Relationship matrix** - one-line directional summary per named entity with a confidence score
 
-Profiles are regenerated after each extraction pass. They are built from the stored memories and entities, not from the chat, so a pass that stored nothing new leaves them as they are and costs no model call. On Profile B, an optional message-count schedule can keep them fresh between extraction passes. A manual regenerate button is available in the settings panel and always asks the model.
+Profiles are regenerated after each extraction pass. They are built from the stored memories and entities, not from the chat, so a pass that stored nothing new leaves them as they are and costs no model call. When you return to a chat after the character has learned new things elsewhere, its profiles are brought up to date as the chat opens. On Profile B, an optional message-count schedule can keep them fresh between extraction passes. A manual regenerate button is available in the settings panel and always asks the model.
 
 In group chats, each character has their own independent profile. Switching the character selector updates the profiles panel to show that character's snapshot, and each character's profile is added to context when they are about to respond.
 
@@ -569,7 +569,7 @@ The **Generate Canon** button synthesizes a prose narrative from resolved arc su
 | Setting                | Default           | Description                                                                                               |
 | ---------------------- | ----------------- | --------------------------------------------------------------------------------------------------------- |
 | Enable profiles        | On                | Generate and add state snapshots to context after each extraction pass                                    |
-| Stale threshold        | 30 minutes        | Regenerate on chat load if profiles are older than this                                                   |
+| Regenerate when older than | 30 minutes    | When you open a chat, profiles older than this are rewritten if the character's memories changed since    |
 | Also regenerate every  | Off (0)           | Profile B only. Regenerate every N messages even if extraction has not run. 0 = on extraction passes only |
 | Response length        | 600 tokens        | How long the profile generation response can be                                                           |
 | Injection token budget | 400               | Trim profiles if they would exceed this many tokens                                                       |

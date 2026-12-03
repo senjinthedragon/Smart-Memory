@@ -981,7 +981,7 @@
           Character &amp; World Profiles
           <span
             class="sm-info"
-            data-tooltip="Compact state snapshots (current goals, emotional posture, world state, relationships) generated from stored memories and injected every turn as a stable anchor for the AI. Regenerated after each extraction pass, on chat load when stale, and optionally on a separate message-count schedule (Profile B only)."
+            data-tooltip="Compact state snapshots (current goals, emotional posture, world state, relationships) generated from stored memories and injected every turn as a stable anchor for the AI. Regenerated after each extraction pass, when you open a chat whose profiles have fallen behind the character's memories, and optionally on a separate message-count schedule (Profile B only)."
             >ⓘ</span
           >
         </summary>
@@ -1001,8 +1001,13 @@
           <div class="sm-block">
             <label
               >Regenerate when older than:
-              <b><span id="sm_profiles_stale_threshold_value"></span></b
-            ></label>
+              <b><span id="sm_profiles_stale_threshold_value"></span></b>
+              <span
+                class="sm-info"
+                data-tooltip="Checked when you open a chat. If this chat's profiles are older than this and the character's memories have changed since (for example in another chat), they are rewritten in the background. Nothing happens when the memories are the same, and a chat without profiles gets its first ones from its first memory pass."
+                >ⓘ</span
+              ></label
+            >
             <input
               id="sm_profiles_stale_threshold"
               type="range"

@@ -146,7 +146,7 @@ import {
 import { defaultSettings, loadSettings } from './settings-defaults.js';
 import { bindSettingsUI } from './settings.js';
 import { autoTuneBudgets } from './budgets.js';
-import { scheduleTurn, runManualPass } from './pipeline.js';
+import { scheduleTurn, runManualPass, refreshStaleProfiles } from './pipeline.js';
 import { clearTierTrimStats, resetTrimToastFlag, markChatLoadComplete } from './trim-stats.js';
 
 // ---- Module-level state -------------------------------------------------
@@ -392,6 +392,7 @@ async function onChatChangedImpl() {
     maybeInjectUnified();
     updateTokenDisplay();
     autoTuneBudgets(state.selectedGroupCharacter);
+    refreshStaleProfiles();
     // Mark load complete so the trim toast can fire on the next injection cycle,
     // not immediately on load before the user has done anything.
     markChatLoadComplete();
@@ -490,6 +491,7 @@ async function onChatChangedImpl() {
   updateTokenDisplay();
   autoTuneBudgets(characterName);
   updateEmbeddingNotice();
+  refreshStaleProfiles();
 
   // Show a recap popup if the user has been away long enough.
   const soloChatMeta = getContext().chatMetadata;
