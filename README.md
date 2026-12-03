@@ -30,6 +30,15 @@ _This is an independent extension for SillyTavern and is not affiliated with the
   </tr>
 </table>
 
+## Project Status
+
+Version 2.0 is the final feature release of Smart Memory. The extension does what it set out to do. From here on it is maintained, not extended:
+
+- **Yes:** bug fixes, and updates that keep it working with new versions of SillyTavern.
+- **No:** new features. Feature requests are no longer taken up.
+
+Smart Memory stays free and open source under the AGPL-3.0. If you want to take it somewhere new, you are welcome to fork it.
+
 ## ☕ Support the Developer
 
 I'm a solo developer building tools to make AI roleplay better for everyone. Smart Memory is maintained in my free time, and as I'm currently navigating some financial challenges, any support means a lot.
@@ -40,6 +49,16 @@ If this extension adds something to your stories, please consider:
 - **[Buying me a coffee on Ko-fi](https://ko-fi.com/senjinthedragon)**
 - **Bitcoin:** `bc1qjsaqw6rjcmhv6ywv2a97wfd4zxnae3ncrn8mf9`
 - **Starring this repository** to help others find it.
+
+## Finding Your Way Around
+
+This page is long because Smart Memory does a lot. You do not need to read all of it.
+
+- **Just want it to work?** [Installation](#installation) and [Quick Start](#quick-start) are enough.
+- **Want to know what it is doing?** Read [What It Does](#what-it-does).
+- **Picking a model, or is it slow?** See [Recommended Setup](#recommended-setup).
+- **Want to correct or steer something by hand?** See [Manual Operations](#manual-operations).
+- **Looking up one setting?** Everything from [Reference](#reference) down is for looking things up. The [Advanced](#advanced) section at the very end is for tinkerers. Nothing in it is needed for normal use.
 
 ## Installation
 
@@ -52,11 +71,11 @@ Restart SillyTavern. **Smart Memory** will appear in your Extensions panel.
 
 ## Quick Start
 
-After installing, two things to set up before your first session:
+After installing, there are three things to look at before your first session. It takes a few minutes.
 
 ### 1. Pick a memory LLM
 
-Smart Memory needs a language model to do its work - summarizing, extracting facts, generating recaps. It runs this separately from your main roleplay model so the two don't compete. Open the extension panel, scroll down to **Configuration**, and set the **Memory LLM** to whichever source fits your setup. See [Recommended Local Models](#recommended-local-models) for suggestions on what to run locally.
+Smart Memory needs a language model to do its work - summarizing, extracting facts, generating recaps. It runs this separately from your main roleplay model so the two don't compete. Open the extension panel, scroll down to **Configuration**, and set the **Memory LLM** to whichever source fits your setup. See [Recommended Local Models](#recommended-local-models) for what to run locally, and [Memory LLM](#memory-llm) for what each source is.
 
 ### 2. Set up semantic embeddings (optional but recommended)
 
@@ -66,11 +85,38 @@ Embeddings let Smart Memory compare memories by meaning rather than exact wordin
 
 The default **Memory context budget** in simple mode is 3750 tokens - the combined total of all memory tiers at their default sizes. This number was chosen to work well with the recommended local models. If you reduce it, one or more tiers will start getting trimmed or cut off entirely to fit the lower limit, which may noticeably affect quality. Leave it at the default until you have a feel for how Smart Memory works in your setup, then adjust carefully in small steps if needed.
 
-That's it - Smart Memory will start building memories automatically from your next chat.
+### 4. Chat
+
+That's it. Smart Memory starts building memories from your next chat. Every few messages it reads what was said and files what is worth keeping. A status line in the panel says what it is doing, and the lists in the panel fill up as it goes.
+
+Have chats from before you installed it? Open one and press **Memorize Chat** to read it in.
+
+If the memory work feels slow, see [Thinking and speed](#thinking-and-speed) and the model list under [Recommended Setup](#recommended-setup). On a home graphics card the choice of memory model matters more than any setting.
 
 ## What It Does
 
-Smart Memory runs several memory systems in the background, each focused on a different slice of your story's history.
+Smart Memory keeps several kinds of memory, each for a different part of your story. All of them are filled in automatically while you chat, and all of them can be looked at and corrected in the extension panel.
+
+| Memory                 | What it keeps                                               | How long it lasts                    |
+| ---------------------- | ----------------------------------------------------------- | ------------------------------------ |
+| Long-term memory       | Facts, the relationship, your preferences, important events | Every chat with the character        |
+| Session memory         | The details of the current chat                             | This chat                            |
+| Short-term summary     | A running summary of the older messages                     | This chat                            |
+| Scene history          | A short summary of each finished scene                      | This chat                            |
+| Story arcs             | Open threads: promises, goals, mysteries                    | This chat, or every chat when pinned |
+| Canon                  | A written history of the character, a "story bible"         | Every chat with the character        |
+| Profiles               | A snapshot of how the character and the world stand now     | This chat                            |
+| Relationship history   | How each pair of characters feels about each other          | Every chat with the character        |
+| Perspectives & Secrets | Who knows what, who suspects what, who is hiding what       | Every chat with the character        |
+| State Ledger           | Where everyone is and what they wear and carry, right now   | This chat                            |
+
+A few words that come up on this page:
+
+- **Context** is the text the AI reads each time it replies. It is limited, and it is measured in **tokens** (a token is roughly three quarters of a word).
+- The **memory LLM** is the model that does the memory work. It can be the model you roleplay with, or a separate one.
+- **Extraction** is Smart Memory reading recent messages and picking out what is worth remembering. It happens in the background every few messages. One round of it is called a **memory pass**.
+- **Injection** goes the other way: putting stored memories into the context so the AI can use them.
+- A **tier** is one of the kinds of memory in the table above.
 
 ### Token Usage Display
 
@@ -78,7 +124,7 @@ A small bar in the settings panel shows how many tokens each memory tier is curr
 
 When a tier is actively trimming content to fit its budget, its segment on the bar shows a red strip along the bottom edge. Hovering over the segment shows how many tokens were dropped. This is your signal to consider raising that tier's injection budget in the settings - or lowering another tier's budget to free up room.
 
-**Auto-tune budgets** adjusts tier budgets automatically based on observed demand. After each injection pass it measures how many tokens each tier actually needed and adds 15% headroom - enough to stay comfortable without wasting context on unused space. In simple mode the total you set stays exactly where it is: tiers that need less than they have give their unused tokens to tiers that are trimming, and if all tiers together need more than the total, each is cut by the same proportion. In advanced mode there is no total to keep: each tier is set to what it needs, and never below its default. In group chats it tracks the highest demand seen across all characters in the session, so budgets are sized for the most memory-heavy character rather than whichever one injected last. Enabling auto-tune applies immediately using whatever data has already been collected; after that it re-tunes after every injection pass.
+**Auto-tune budgets** (off by default) does this balancing for you. It watches how much room each kind of memory really needs, and moves room from the ones that have some to spare to the ones that are being cut short. In simple mode your total stays exactly where you set it. The details are under [Simple and Advanced Mode](#simple-and-advanced-mode).
 
 ### Long-term Memory - Persistent Facts
 
@@ -88,7 +134,7 @@ Over time, memories are automatically consolidated so the same information does 
 
 When a new memory describes a change - "Alex no longer distrusts Finn", "she moved to the capital", "the guild was disbanded" - the old fact is automatically retired and replaced rather than left alongside the newer truth as a contradiction.
 
-Each memory is assigned a set of **activation triggers** - keywords derived automatically from its content. When a trigger appears in the current chat turn, that memory gets a scoring boost so it rises to the top of what gets injected into context. Memories that fire a trigger are also placed in a secondary slot closer to the prompt, so the AI sees them right before it responds. You do not need to configure anything for this - it runs automatically.
+Smart Memory also notes what each memory is about, as a handful of keywords. When one of those words comes up in the current exchange, that memory moves to the front of the queue and is placed where the AI reads it last, right before it replies. Mention the harbour, and what the character knows about the harbour is at hand. There is nothing to set up for this.
 
 ### Session Memory - Within-Chat Details
 
@@ -126,29 +172,29 @@ Canon gets its own dedicated slot, separate from the rolling short-term summary.
 
 ### Character and World Profiles
 
-After each extraction pass, Smart Memory generates compact state snapshots from stored memories and adds them to context alongside the other tiers:
+After each memory pass, Smart Memory writes short snapshots of how things stand and adds them to the context:
 
 - **Character state** - current emotional state, active goals, relationship posture
 - **World state** - active threads in the setting, recent developments, current scene context
-- **Relationship matrix** - one-line directional summary per named entity with a confidence score
+- **Relationship matrix** - one line per named character, place or thing: how the character stands toward it, and how sure that is
 
-Profiles are regenerated after each extraction pass. They are built from the stored memories and entities, not from the chat, so a pass that stored nothing new leaves them as they are and costs no model call. When you return to a chat after the character has learned new things elsewhere, its profiles are brought up to date as the chat opens. On Profile B, an optional message-count schedule can keep them fresh between extraction passes. A manual regenerate button is available in the settings panel and always asks the model.
+Profiles are written from the stored memories, not from the chat. A memory pass that stored nothing new leaves them as they are and costs no model call. When you come back to a chat after the character has learned new things in another one, its profiles are brought up to date as the chat opens. A **Regenerate** button in the panel rewrites them whenever you want.
 
 In group chats, each character has their own independent profile. Switching the character selector updates the profiles panel to show that character's snapshot, and each character's profile is added to context when they are about to respond.
 
 ### Relationship History
 
-Alongside individual memories, Smart Memory tracks the current emotional state of every named relationship as a set of descriptors - words like `warm`, `cautious`, `fragile`, `mistrustful`. Each descriptor carries its own magnitude (`low`, `medium`, `high`), displayed as `word(magnitude)` - e.g. `trusting(high), cautious(medium)`. After each extraction pass the model reviews the scene and emits any shifts; new descriptors are merged in and existing ones updated rather than replaced, so the state accumulates across sessions without losing earlier signals. A maximum of six descriptors per pair is kept; the lowest-magnitude entry is dropped when the cap is exceeded.
+Besides individual memories, Smart Memory keeps track of how each pair of characters feels about each other. It does this with a few descriptive words, each with a strength: `trusting(high), cautious(medium)`. After each memory pass it looks at what changed in the scene. New words are added and existing ones are adjusted, so the picture builds up across chats instead of being rewritten each time. A pair keeps at most six words; the weakest one makes way when a seventh arrives.
 
 The **Relationship History** section in the settings panel shows all tracked pairs for the current character. You can add pairs manually (useful for seeding a relationship described in the character card), edit any pair to correct or refine the descriptors, and delete pairs that are no longer relevant. Relationship History is cleared alongside long-term memories when you use **Clear Memories** or **Fresh Start**.
 
-Only pairs whose names appear in the recent message window are injected into context, so the block stays small even for characters with many relationships.
+Only pairs whose names come up in the recent messages are put into the context, so this stays small even for a character who knows many people.
 
 ### Perspectives & Secrets
 
-At each scene break, Smart Memory extracts a per-character knowledge map: what each named character knows, suspects, falsely believes, is unaware of, and is actively hiding from someone else. The responding character's knowledge block is then injected privately into their prompt, so the AI can maintain perspective-accurate behaviour - knowing what to reveal, what to deflect, and what they genuinely do not know.
+At the end of each scene, Smart Memory notes what each named character knows, suspects, wrongly believes, has no idea about, and is hiding from someone. The character who is about to speak gets their own notes privately. That lets the AI play them true to what they know: what to reveal, what to dodge, and what they honestly do not know.
 
-The five tags map to distinct epistemic states:
+There are five kinds of entries:
 
 - **Knows** - facts the character is confident about
 - **Suspects** - things they believe but have not confirmed
@@ -156,17 +202,22 @@ The five tags map to distinct epistemic states:
 - **Unaware** - things they do not know and have not guessed
 - **Hiding** - things they know but are actively concealing from a specific other character
 
-The **Perspectives & Secrets** section in the settings panel shows all extracted entries for the current character. You can add entries manually, edit existing ones, and delete entries that are no longer relevant. The section is collapsed by default on Profile A hardware (local/low-VRAM) where extraction requires a reasoning-capable model - an override toggle in the section enables it when the hardware can handle it.
+The **Perspectives & Secrets** section in the panel lists the entries for the current character. You can add entries by hand, edit them and delete them. With a local model (hardware profile A) the feature is off by default, because it takes a capable model to get right. A checkbox in the section turns it on anyway.
 
 **Believes** and **Hiding** entries are kept behind a spoiler block at the bottom of the list. It is collapsed by default and requires confirming a warning before it opens, so you do not accidentally reveal secrets that would spoil a mystery scenario. The block is always visible even when empty so you can tell at a glance whether any spoiler-type entries were extracted.
 
-When the entry list grows beyond the injection budget, Smart Memory will ask whether to increase the budget for this roleplay. In normal play the budget grows in 100-token increments per confirmation; after **Memorize Chat** a single dialog sets the exact size needed plus 100 tokens of headroom. The increase applies only to the current chat and does not change the settings slider.
+<details>
+<summary>More detail: requests for more room, and secondhand memories</summary>
 
-Long-term memories also benefit: memories extracted from a scene the responding character was not present for are labelled `[secondhand]` in their injection, so the AI knows the character learned this through hearsay rather than direct experience. This can be turned off to omit non-witnessed memories entirely.
+When the list of entries outgrows its share of the context, Smart Memory asks whether to give it more room for this roleplay. During normal play each yes adds 100 tokens. After **Memorize Chat** one question sets the size that is needed, plus 100 tokens to spare. The extra room applies to the current chat only and does not move the slider in the settings.
+
+Long-term memories benefit too. A memory from a scene the speaking character was not present for is marked `[secondhand]` when it is put into the context, so the AI knows the character only heard about it. This can be switched off, which leaves such memories out altogether.
+
+</details>
 
 ### Entity Registry
 
-As memories are extracted, Smart Memory tracks the named entities behind them - characters, places, objects, factions, and concepts. The AI classifies each entity by type from the context of the memory it appeared in, so invented names and made-up settings are handled just as well as real-world ones. The registry is built from both your long-term memories and your current session memories, and is updated after each extraction pass.
+As memories are stored, Smart Memory keeps a list of who and what they are about: characters, places, objects, factions and concepts. The memory model works out what kind of thing each name is from the story itself, so invented names and made-up worlds are handled just as well as real ones. The list covers both long-term and session memories and is updated after each memory pass.
 
 A collapsible **Entity Registry** panel in the settings shows all tracked entities with:
 
@@ -177,26 +228,31 @@ A collapsible **Entity Registry** panel in the settings shows all tracked entiti
 - A **merge button** to combine two entities into one - useful when the model has created separate entries for the same person under different names, or when you want to collapse entries from different tiers together
 - A **trash button** to remove an entity entirely, which also cleans up all references to it from stored memories
 
-A **View Graph** button opens a full-screen, force-directed canvas of your character's entire memory network. Entity nodes (larger, coloured by type) are connected to the memories that reference them. Where one memory has replaced another, a directed arrow shows the supersession chain so you can see exactly what was retired and what replaced it. The graph supports pan, zoom, node dragging, click-to-highlight neighbours, and hover tooltips with full memory content. On a touch screen, drag with one finger, pinch with two to zoom, and tap a node to select it and read its details. Filters for session memories and retired memories can be toggled on and off without closing the graph. The graph follows your active SillyTavern theme automatically.
+A **View Graph** button opens a full-screen map of everything the character remembers. People, places and things are the larger dots, coloured by type, with lines to the memories that mention them. Where one memory has replaced another, an arrow connects the two, so you can see what was retired and what took its place. You can drag the map, zoom, click a dot to highlight what it is connected to, and hover to read a memory in full. On a touch screen, drag with one finger, pinch with two to zoom, and tap a dot to select it. Session memories and retired memories can be switched on and off without closing the graph. It follows your SillyTavern theme.
 
 ### State Ledger
 
-The State Ledger tracks the current observable physical and operational state of named entities as a compact snapshot injected near the active turn. Where long-term memory records permanent facts ("Kael was once a soldier") and session memory records developing details, the State Ledger answers right now questions: where is Kael standing, what is he wearing, what is he carrying, what is the room's current state.
+The State Ledger keeps track of how things are right now. Long-term memory holds lasting facts ("Kael was once a soldier") and session memory holds the details of the chat. The State Ledger answers the questions of the moment: where is Kael standing, what is he wearing, what is he carrying, what does the room look like.
 
-State cards are maintained per entity type:
+Each kind of entity has its own card:
 
 - **Character** - location, injuries, outfit/disguise, mood, active goal, carried items
 - **Object** - owner, location, condition, status
 - **Place** - occupants, hazards, political control, damage, accessibility
 - **Faction** - leadership, objective, alliances, hostility level
 
-Extraction runs once per session against the current message window. State cards are chat-scoped and do not carry over when a new chat begins. Cards can also be filled in or edited manually from the entity panel - click the edit button below any entity row to open the field editor.
+The cards are kept up to date by the regular memory pass. They belong to the chat and do not carry over into a new one. You can also fill in or correct a card by hand: click the edit button below any entry in the Entity Registry.
 
-When you merge two entities that both have state cards, a modal asks which card to keep. If only one of them has a card, it stays with the merged entity. Deleting an entity with a state card shows a warning before proceeding. Changing an entity's type migrates its state card to the new type automatically; a type that cannot have a state card (concept, unknown) drops it.
+<details>
+<summary>More detail: merging, deleting and retyping entities that have a card</summary>
 
-The section is off by default on Profile A hardware (local/low-VRAM) because weaker models tend to pad unknown fields with placeholder values - an override toggle enables it when the local model is reasoning-capable.
+When you merge two entities that both have a state card, you are asked which card to keep. If only one has a card, it stays with the merged entity. Deleting an entity that has a card shows a warning first. Changing an entity's type moves its card to the new type; a type that cannot have a card (concept, unknown) drops it.
 
-**Tip:** Both Perspectives & Secrets and State Ledger inject close to the active turn by default, which gives stronger models better attention on the content. If your model starts including memory content verbatim in its responses, switch these tiers to **In-Prompt** injection in the Advanced settings - this moves them clearly outside the conversation flow and stops the leaking.
+</details>
+
+With a local model (hardware profile A) the State Ledger is off by default, because weaker models tend to fill in what they do not know with made-up placeholders. A checkbox in the section turns it on when your local model is up to it.
+
+**If the AI starts repeating memory text word for word:** Perspectives & Secrets and the State Ledger are placed close to the latest message, where stronger models pay the most attention. Some models then quote them in their replies. If yours does, switch these two to **In-Prompt** placement in the advanced settings. That moves them out of the conversation and stops the quoting.
 
 ### Away Recap
 
@@ -246,20 +302,15 @@ Smart Memory's prompts are longer than typical chat prompts - a model that works
 
 ### Reasoning models
 
-Reasoning models (models that produce a thinking block before their actual response) are supported. Smart Memory automatically gives these models unlimited generation room so they can finish thinking before producing extraction output, then strips the reasoning block before parsing.
+A reasoning model "thinks" before it answers: it writes out its reasoning first and the actual answer after. Smart Memory supports these models and removes the thinking before it reads the answer.
 
-Reasoning block stripping uses SillyTavern's own reasoning template system, so any model that ST already recognises will work out of the box. To check or configure this:
+Most reasoning models are poor at memory work. DeepSeek R1 and similar models think at great length, run out of room before they answer, and then produce garbled results. Gemma 4 is the exception: it handles the memory tasks cleanly and performs well above what its size suggests. Do not assume another reasoning model behaves the same. Run the [model test](#testing-your-model) before you settle on one.
 
-1. In SillyTavern, open **User Settings** → **Advanced Formatting** → **Reasoning**
-2. Select the template that matches your model, or set a custom prefix and suffix if your model is not listed
+Thinking is also slow. The next section says what Smart Memory does about that.
 
-If no template is configured, or the template does not match what your model outputs, the reasoning block will pass through to the parsers. The tagged-line parsers (long-term, session, arcs) will silently discard it since they only match `[type]` tagged lines - but parsers that produce free-form output (profiles, relationship history, continuity) may be affected. Setting the correct template in ST is recommended for any reasoning model.
+If pieces of the model's thinking turn up in your profiles or relationship history, SillyTavern does not know how your model marks its thinking. See [Reasoning Templates](#reasoning-templates) in the Advanced section.
 
-Gemma 4 is the exception among reasoning models - most reasoning models are not good choices for extraction. DeepSeek R1 and similar models tend to run extended thinking blocks, consume their generation budget before producing output, and then produce garbled or incorrect structured data. Gemma 4 performs well above what its size would suggest and handles the structured extraction format cleanly. Do not assume another reasoning model will behave the same way - use the model test to verify before committing to one.
-
-Thinking is slow. See the next section for what Smart Memory does about that, and for the one case where you may want to change it.
-
-#### Thinking and speed
+### Thinking and speed
 
 A reasoning model thinks before every answer, however small the question. On local hardware that thinking is most of the time a memory call takes: a yes/no scene check can spend several seconds thinking to produce one word, and an extraction call can spend a minute or more before it writes its first line.
 
@@ -288,13 +339,16 @@ The test is safe to run mid-roleplay - it uses its own private scenarios and nev
 **What the test does:**
 
 - Runs long-term memories, session memories, and story arcs through a 30-message fantasy investigation scenario
-- Runs Perspectives & Secrets through a separate village healer scenario designed to exercise all five epistemic tag types
+- Runs Perspectives & Secrets through a separate village healer scenario that calls for all five kinds of entries
 - Runs State Ledger through a separate dungeon heist scenario with a small set of known entities
 - Displays results one tier at a time with **Previous** and **Next** buttons to step through them
 - Each tier shows the model's raw output in a text area alongside a hint describing what a capable model should produce
 - If any tier returns empty output the test stops immediately and reports which tier failed
 
-**What to look for:**
+**What to look for:** structured lines that start with a tag (`[fact]`, `[scene]`, `[arc]` and so on) and say something real about the scenario. Vague items, or the same fact repeated in other words, are signs of a weaker model. Completely empty output means the model is not suitable. The hint shown with each tier says what a capable model should produce.
+
+<details>
+<summary>What a good result looks like, tier by tier</summary>
 
 **Long-term memories, session memories, story arcs** (investigation scenario - multiple named characters, key revelations, explicit promises, and open threads):
 
@@ -313,13 +367,15 @@ The test is safe to run mid-roleplay - it uses its own private scenarios and nev
 - Characters mentioned but with no observable state should produce no entry
 - Any field value of "unknown", "none", or a placeholder means the model is padding rather than omitting unknowns - unsuitable for state extraction
 
-You are the judge. The hint on each tier tells you what to expect; the raw output tells you what the model actually did. Look for structured tagged lines (`[fact]`, `[scene]`, `[arc]`, etc.) with meaningful content. Vague items or repeated paraphrases of the same fact are signs of a weaker model; completely empty output means the model is not suitable.
+</details>
 
 ---
 
 ## Manual Operations
 
-Already have chats that predate Smart Memory? **Memorize Chat** reads through an existing chat and builds the full set of memories, scene history, arcs, and summary from it. Run it on any older chat to bring that character's history into the system.
+Smart Memory runs by itself, but everything it does can also be started, corrected or undone by hand. The buttons described here are in the extension panel.
+
+Already have chats from before you installed Smart Memory? **Memorize Chat** reads an existing chat and builds the full set of memories, scene history, arcs and summary from it.
 
 ### Memorize Chat
 
@@ -424,6 +480,20 @@ Manual edits take effect immediately and are added to the prompt on the next mes
 
 ---
 
+## Known Limitations
+
+**Editing past messages** - If a message is edited after Smart Memory has already extracted memories from it, those memories are not updated. The character may hold beliefs formed from the original text that no longer match the edited version. If you edit a message and the change is significant, review the relevant memory entries manually and correct or delete them as needed.
+
+**Hiding past messages** - Hiding a message that Smart Memory has already processed does not remove the memories formed from it. The information stays in the character's memory even though the message is no longer in context.
+
+**Checkpoints and branches** - See the [Read-only Mode](#read-only-mode) section.
+
+---
+
+## Reference
+
+Everything from here down is for looking things up. You do not need any of it to use Smart Memory: the defaults are chosen to work.
+
 ## Settings
 
 All settings are saved automatically. Hardware Profile, Memory LLM, and Memory Deduplication are in the **Configuration** accordion at the bottom of the extension panel.
@@ -440,6 +510,8 @@ Switching from simple to advanced never overwrites your values - the advanced co
 | Setting           | Default | Description                                                                                                                                                                                                                                                             |
 | ----------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Auto-tune budgets | Off     | Automatically adjusts per-tier injection budgets based on observed demand. Each tier is sized to its actual usage plus 15% headroom. In simple mode the total stays fixed and budget moves from tiers with room to spare to tiers that are trimming; in advanced mode tiers only grow and never drop below their defaults. In group chats, budgets are sized for the most memory-heavy character seen this session |
+
+When all kinds of memory together need more than the total, each is cut by the same proportion. Turning auto-tune on takes effect at once, using what has been measured so far.
 
 ### Hardware Profile
 
@@ -696,6 +768,17 @@ When two stored memories cannot both be true and neither clearly replaces the ot
 
 This section covers the technical details behind Smart Memory's behaviour. You do not need to read it to use the extension - everything works out of the box. It is here for curious users and for anyone tuning Smart Memory alongside other extensions.
 
+### Reasoning Templates
+
+Smart Memory removes a reasoning model's thinking from its answer before reading it. It uses SillyTavern's own reasoning templates for that, so any model SillyTavern already recognises works without setup. To check or change it:
+
+1. In SillyTavern, open **User Settings** → **Advanced Formatting** → **Reasoning**
+2. Select the template that matches your model, or set a custom prefix and suffix if your model is not listed
+
+If no template is set, or it does not match what your model writes, the thinking reaches Smart Memory together with the answer. The memory lists (long-term, session, arcs) ignore it, because they only read lines that start with a `[type]` tag. Free-form results (profiles, relationship history, the continuity check) can be affected. Setting the right template is recommended for any reasoning model.
+
+Every memory call also gets a generous output limit, so a reasoning model can finish thinking before it answers: the **Generation budget** under [Memory LLM](#memory-llm), 8192 tokens by default.
+
 ### Injection Depth Stacking Order
 
 Smart Memory's defaults are designed to layer cleanly alongside SillyTavern's Vector Storage extension. "Depth" is how far a piece of context sits from the AI's response - depth 0 is right before the AI responds, higher numbers sit further back.
@@ -757,16 +840,6 @@ The `{{smartmemory-unified}}` macro is only active when **Unified injection** is
 | Injection refresh period | 1 | Minimum AI messages between long-term and session slot updates. 1 = refresh every message (default). Raise this if you are on a cloud API and want to preserve prompt cache hits between extraction passes - recent events are still visible in chat history during the gap. Note: character and world profiles re-inject every extraction pass regardless of this setting, so enabling profiles alongside a high refresh period will still invalidate the top of the prompt on each pass. Available in advanced mode |
 | Unified injection   | Off     | Merges the summary, canon, long-term memories, profiles, scene history, session memories and story arcs into a single block ordered from most stable (canon, long-term) to most immediate (session, arcs). Disables the depth and position settings of those tiers while active. Relationship history, Perspectives & Secrets and state cards keep their own slots. Available in advanced mode |
 | Force macro injection mode | Off | Forces macro injection for all tiers. Use when macros are in instruct templates (cannot be auto-detected from card fields). When unified injection is on, activates `{{smartmemory-unified}}` for instruct templates - individual tier macros remain inactive. Leave off for card macros - auto-detection handles them |
-
----
-
-## Known Limitations
-
-**Editing past messages** - If a message is edited after Smart Memory has already extracted memories from it, those memories are not updated. The character may hold beliefs formed from the original text that no longer match the edited version. If you edit a message and the change is significant, review the relevant memory entries manually and correct or delete them as needed.
-
-**Hiding past messages** - Hiding a message that Smart Memory has already processed does not remove the memories formed from it. The information stays in the character's memory even though the message is no longer in context.
-
-**Checkpoints and branches** - See the [Read-only Mode](#read-only-mode) section.
 
 ---
 

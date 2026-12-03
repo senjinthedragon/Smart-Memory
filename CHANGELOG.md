@@ -617,6 +617,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **README reorganised for people who use the extension, not build it.**
+  New at the top: what "final feature release" means, and a short guide to
+  the page. "What It Does" opens with a table of the kinds of memory and
+  how long each lasts, explains the handful of terms the page uses, and
+  describes each feature in plain words; mechanics most readers can skip
+  sit in collapsible blocks. Quick Start says what happens after setup and
+  where to look when memory work is slow. Known Limitations moved up to
+  the user part. Everything from Settings down is marked as reference, and
+  the reasoning template internals moved into the Advanced section.
 - **Memory work no longer thinks by default (Ollama source).** Every memory
   call asks a reasoning model to answer directly instead of thinking first.
   Thinking was the main reason Smart Memory was slow with local reasoning
