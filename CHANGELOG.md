@@ -45,6 +45,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   roleplay tune went from 18 of 48 to 42 of 48. When the model gives no
   usable answer, a near-duplicate counts as a repeat. Duplicates already
   stored are merged by consolidation as before.
+- **Consolidation gave every memory a new identity.** When a batch of new
+  memories was consolidated, each line of the model's answer was stored as a
+  brand-new memory, also when it was one of the batch's memories returned
+  unchanged. Such a memory lost what was recorded about it: its "jump to
+  message" target (every memory of a batch got the range of the newest one,
+  and session memories lost theirs), who was present when it happened (so
+  the secondhand framing in group chats no longer applied to it), how often
+  it had been used, its trigger keywords (which were then asked for again)
+  and its link to the memory it had replaced. A line that is one of the
+  batch's memories, or a reworded older memory, now stays that memory. A line
+  written from several memories is a new one and takes its source messages
+  and witnesses from the memory it most resembles. Memories consolidated
+  before this update keep what they have.
 - **A session memory update that read like the entry it replaced was thrown
   away.** "Elara now keeps the blade on the bench" was recognised as an
   update of "Elara keeps the blade on the rack", and then discarded by a

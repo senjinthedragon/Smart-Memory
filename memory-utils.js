@@ -375,20 +375,92 @@ export function buildCurrentSceneStateBlock(memories) {
   return `Current scene state:\n${lines.join('\n')}`;
 }
 
+// What a consolidation line says about a memory. Everything else a memory
+// carries (its id, where it was read, who was there, how often it was used,
+// what it replaced) is not in the model's answer and must come from the
+// memory the line was written from.
+const WRITTEN_BY_CONSOLIDATION = [
+  'type',
+  'content',
+  'importance',
+  'expiration',
+  'consolidated',
+  '_raw_entity_names',
+];
+
+/**
+ * A memory in the wording a consolidation line gave it: the same memory, so
+ * it keeps its id and everything recorded about it.
+ * @param {object} origin - The memory as stored.
+ * @param {object} line - The parsed line.
+ * @param {number} inferredTs - Timestamp to use when the stored memory has none.
+ * @returns {object}
+ */
+function rewordedBy(origin, line, inferredTs) {
+  const result = { ...origin };
+  for (const key of WRITTEN_BY_CONSOLIDATION) {
+    if (line[key] !== undefined) result[key] = line[key];
+  }
+  result.ts = Number.isFinite(origin.ts) ? origin.ts : inferredTs;
+  // A line may name entities or carry triggers the stored memory lacks.
+  if ((origin.entities ?? []).length === 0 && (line.entities ?? []).length > 0) {
+    result.entities = line.entities;
+  }
+  if ((origin.triggers ?? []).length === 0 && line.triggers !== undefined) {
+    result.triggers = line.triggers;
+  }
+  return result;
+}
+
+/**
+ * Where a memory was read and who was there, for a line that was written
+ * from several memories: taken from the one it most resembles.
+ * @param {object|null} origin
+ * @returns {object} The fields to spread into the new memory.
+ */
+function provenanceOf(origin) {
+  if (!origin) return {};
+  const fields = {};
+  if (Array.isArray(origin.source_messages) && origin.source_messages.length > 0) {
+    fields.source_messages = origin.source_messages;
+    if (origin.source_chat_id !== undefined) fields.source_chat_id = origin.source_chat_id;
+  }
+  if (Array.isArray(origin.witnessed_by) && origin.witnessed_by.length > 0) {
+    fields.witnessed_by = origin.witnessed_by;
+  }
+  return fields;
+}
+
 /**
  * Reconciles a set of promoted consolidation entries against an existing base.
  *
  * When the model outputs an enriched or updated version of a base entry (e.g.
  * "We are married. Happily." as a follow-up to "We are married."), we want to
  * replace the original rather than append alongside it. This function uses
- * Jaccard word-overlap to detect when a promoted entry substantially overlaps
- * with a base entry of the same type - if it does, the base entry is replaced
+ * similarity to detect when a promoted entry substantially overlaps with a
+ * base entry of the same type - if it does, the base entry is replaced
  * in-place. Genuinely new entries are appended.
+ *
+ * A line is a parsed model answer: it has wording, importance and expiration
+ * and nothing else. Three cases decide what the resulting memory is:
+ *
+ * - The line matches an entry already in the result (a base entry): that
+ *   memory, reworded. It keeps its id and everything recorded about it.
+ * - The line matches an entry of the batch (in `timelinePool`, not in
+ *   `base`) that no earlier line has claimed: likewise that memory.
+ * - Otherwise the line was written from several entries. It is a new memory
+ *   and gets the timestamp, source messages and witnesses of the entry it
+ *   most resembles, when one resembles it at all.
+ *
+ * Without this every consolidated memory came out with a new id, the source
+ * range of the newest entry in the batch, no witnesses and a usage count of
+ * zero.
  *
  * @param {Array<{type: string, content: string}>} base - Stable consolidated entries for one type.
  * @param {Array<{type: string, content: string}>} promoted - Entries output by consolidation for the same type.
- * @param {number} threshold - Jaccard overlap threshold above which a promoted entry replaces a base entry.
- * @param {Array<{type: string, content: string, ts?: number}>} [timelinePool=[]] - Candidate entries for timestamp inference.
+ * @param {number} threshold - Similarity above which a promoted entry is the same memory as an existing one.
+ * @param {Array<{type: string, content: string, ts?: number}>} [timelinePool=[]] - The entries the lines were
+ *   written from: base plus the unprocessed batch.
  * @param {function(string[]): Promise<Map<string, number[]>>} [embedFn] - Embedding fetcher.
  *   Defaults to a no-op (returns empty Map) so callers in tests do not need the ST runtime.
  *   Production callers should pass getEmbeddingBatch from embeddings.js.
@@ -417,6 +489,9 @@ export async function reconcileTypeEntries(
   };
 
   const reconciled = [...base];
+  // Batch entries whose identity has gone to a line. Two lines never share one.
+  const claimed = new Set();
+
   for (const mem of promoted) {
     const idx = reconciled.findIndex((ex) => {
       if (ex.type !== mem.type) return false;
@@ -427,45 +502,33 @@ export async function reconcileTypeEntries(
     // source pool entry scores above the minimum inference threshold.
     let inferredTs = Number.isFinite(mem.ts) ? mem.ts : Date.now();
     let bestScore = 0;
+    // The input entry the line most resembles, with or without a timestamp.
+    let origin = null;
+    let originScore = 0;
     // Require a minimum similarity before accepting an inferred timestamp - a
     // near-random match is not a meaningful source for the timeline.
     const MIN_TS_INFERENCE_SCORE = 0.3;
     for (const src of sourcePool) {
       if (src.type !== mem.type) continue;
       const score = simFn(mem.content, src.content);
-      if (score > bestScore && score >= MIN_TS_INFERENCE_SCORE && Number.isFinite(src.ts)) {
+      if (score < MIN_TS_INFERENCE_SCORE) continue;
+      if (score > originScore) {
+        originScore = score;
+        origin = src;
+      }
+      if (score > bestScore && Number.isFinite(src.ts)) {
         bestScore = score;
         inferredTs = src.ts;
       }
     }
 
     if (idx >= 0) {
-      const existingTs = reconciled[idx].ts;
-      // Carry entity links forward from the base entry. A consolidated memory
-      // may use pronouns ("she") instead of the entity's name, so the registry
-      // reconciler cannot re-link it via content substring alone. By preserving
-      // the base entry's entities array, reconcileEntityRegistry can re-link
-      // using the ID directly rather than guessing from content.
-      const inheritedEntities =
-        (reconciled[idx].entities ?? []).length > 0
-          ? reconciled[idx].entities
-          : (mem.entities ?? []);
-      // Carry triggers forward from the base entry. Consolidation re-parses memory
-      // content from LLM output which produces trigger-less objects; without this
-      // any triggers from the pre-consolidation version of the memory are silently
-      // dropped and cannot be regenerated (the trigger loop skips existing memories).
-      const inheritedTriggers =
-        (reconciled[idx].triggers ?? []).length > 0
-          ? reconciled[idx].triggers
-          : (mem.triggers ?? undefined);
-      reconciled[idx] = {
-        ...mem,
-        ts: Number.isFinite(existingTs) ? existingTs : inferredTs,
-        entities: inheritedEntities,
-        ...(inheritedTriggers !== undefined ? { triggers: inheritedTriggers } : {}),
-      };
+      reconciled[idx] = rewordedBy(reconciled[idx], mem, inferredTs);
+    } else if (origin && originScore > threshold && !claimed.has(origin)) {
+      claimed.add(origin);
+      reconciled.push(rewordedBy(origin, mem, inferredTs));
     } else {
-      reconciled.push({ ...mem, ts: inferredTs });
+      reconciled.push({ ...mem, ts: inferredTs, ...provenanceOf(origin) });
     }
   }
   return reconciled;

@@ -525,6 +525,82 @@ test('consolidation keeps retired memories and does not count them toward the li
   assert.equal(active.length, 3, 'the limit applies to active memories only');
 });
 
+test('consolidation leaves each memory its own id, source messages, witnesses and use count', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  const fact = (id, content, from) => ({
+    id,
+    type: 'fact',
+    content,
+    importance: 2,
+    ts: 1000 + from,
+    consolidated: false,
+    source_messages: [[from, from + 2]],
+    source_chat_id: 'chat-1',
+    witnessed_by: ['Elara', 'Kael'],
+    retrieval_count: 7,
+    entities: [],
+  });
+  saveCharacterMemories('Elara', [
+    fact('f-1', 'Elara has a burn scar on her right forearm.', 10),
+    fact('f-2', 'Elara forges ash-proof steel.', 20),
+    fact('f-3', 'Elara closes the forge at dusk.', 30),
+    fact('f-4', 'Elara distrusts the harbour master.', 40),
+  ]);
+  // The model keeps all four as they are.
+  scriptedModel({
+    'longterm-consolidation':
+      '[fact:2:permanent] Elara has a burn scar on her right forearm.\n' +
+      '[fact:2:permanent] Elara forges ash-proof steel.\n' +
+      '[fact:2:permanent] Elara closes the forge at dusk.\n' +
+      '[fact:2:permanent] Elara distrusts the harbour master.',
+  });
+
+  await consolidateMemories('Elara', true);
+
+  const stored = loadCharacterMemories('Elara');
+  assert.deepEqual(stored.map((m) => m.id).sort(), ['f-1', 'f-2', 'f-3', 'f-4']);
+  assert.deepEqual(
+    stored.map((m) => m.source_messages[0][0]).sort(),
+    [10, 20, 30, 40],
+    'not the newest range four times',
+  );
+  assert.ok(stored.every((m) => m.witnessed_by?.join() === 'Elara,Kael'));
+  assert.ok(stored.every((m) => m.retrieval_count === 7));
+  assert.ok(stored.every((m) => m.consolidated === true));
+});
+
+test('session consolidation keeps the source messages of the entries', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  const detail = (id, content, from) => ({
+    id,
+    type: 'detail',
+    content,
+    importance: 2,
+    ts: 1000 + from,
+    consolidated: false,
+    source_messages: [[from, from + 2]],
+  });
+  host.chatMetadata[META_KEY].sessionMemories = [
+    detail('d-1', 'The east door of the forge is unlocked.', 10),
+    detail('d-2', 'A lantern hangs over the anvil.', 20),
+    detail('d-3', 'The commissioned blade lies on the rack.', 30),
+  ];
+  scriptedModel({
+    'session-consolidation':
+      '[detail:2:session] The east door of the forge is unlocked.\n' +
+      '[detail:2:session] A lantern hangs over the anvil.\n' +
+      '[detail:2:session] The commissioned blade lies on the rack.',
+  });
+
+  await consolidateSessionMemories(true);
+
+  const stored = host.chatMetadata[META_KEY].sessionMemories;
+  assert.deepEqual(stored.map((m) => m.id).sort(), ['d-1', 'd-2', 'd-3']);
+  assert.deepEqual(stored.map((m) => m.source_messages?.[0]?.[0]).sort(), [10, 20, 30]);
+});
+
 test('session consolidation carries a panel edit made during the model call', async () => {
   setup({ consolidation_enabled: true });
   host.chatMetadata[META_KEY].sessionMemories = [

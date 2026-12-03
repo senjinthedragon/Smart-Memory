@@ -126,6 +126,122 @@ test('reconcileTypeEntries infers timestamp for new promoted entries from timeli
   assert.equal(added.ts, 3000);
 });
 
+// A stored memory the way the tiers keep it, and a parsed consolidation line.
+const storedMemory = (id, content, extra = {}) => ({
+  id,
+  type: 'fact',
+  content,
+  importance: 2,
+  expiration: 'permanent',
+  ts: 1000,
+  consolidated: false,
+  source_messages: [[4, 9]],
+  source_chat_id: 'chat-1',
+  witnessed_by: ['Elara', 'Kael'],
+  retrieval_count: 7,
+  confidence: 0.8,
+  triggers: ['forge'],
+  entities: ['ent-1'],
+  supersedes: [],
+  ...extra,
+});
+const consolidationLine = (content, extra = {}) => ({
+  id: 'line-' + content.length,
+  type: 'fact',
+  content,
+  importance: 3,
+  expiration: 'permanent',
+  ts: 9999,
+  consolidated: true,
+  source_messages: [],
+  entities: [],
+  supersedes: [],
+  superseded_by: null,
+  ...extra,
+});
+
+test('a batch entry the model returns stays the same memory: id, source, witnesses, use count', async () => {
+  const base = [storedMemory('base-1', 'The ring is silver.', { consolidated: true })];
+  const batch = [
+    storedMemory('new-1', 'Elara has a burn scar on her right forearm.', {
+      source_messages: [[10, 12]],
+    }),
+    storedMemory('new-2', 'Elara closes the forge at dusk.', { source_messages: [[30, 32]] }),
+  ];
+  const lines = [
+    consolidationLine('Elara has a burn scar on her right forearm.'),
+    consolidationLine('Elara closes the forge at dusk.'),
+  ];
+
+  const result = await reconcileTypeEntries(base, lines, 0.7, [...base, ...batch]);
+
+  assert.deepEqual(
+    result.map((m) => m.id),
+    ['base-1', 'new-1', 'new-2'],
+  );
+  const scar = result[1];
+  assert.deepEqual(scar.source_messages, [[10, 12]]);
+  assert.deepEqual(result[2].source_messages, [[30, 32]]);
+  assert.deepEqual(scar.witnessed_by, ['Elara', 'Kael']);
+  assert.equal(scar.retrieval_count, 7);
+  assert.equal(scar.confidence, 0.8);
+  assert.deepEqual(scar.triggers, ['forge']);
+  assert.deepEqual(scar.entities, ['ent-1']);
+  assert.equal(scar.ts, 1000);
+  assert.equal(scar.consolidated, true, 'what the line says is taken from the line');
+  assert.equal(scar.importance, 3);
+});
+
+test('a base entry the model rewords keeps its id and its link to what it replaced', async () => {
+  const base = [
+    storedMemory('base-1', 'We are married.', { consolidated: true, supersedes: ['old-1'] }),
+  ];
+  const lines = [consolidationLine('We are married. Happily.')];
+
+  const [result] = await reconcileTypeEntries(base, lines, 0.65, base);
+
+  assert.equal(result.id, 'base-1');
+  assert.equal(result.content, 'We are married. Happily.');
+  assert.deepEqual(result.supersedes, ['old-1']);
+  assert.deepEqual(result.source_messages, [[4, 9]]);
+});
+
+test('two lines never become the same memory', async () => {
+  const batch = [storedMemory('new-1', 'Elara closes the forge at dusk.')];
+  const lines = [
+    consolidationLine('Elara closes the forge at dusk.', { id: 'line-a' }),
+    consolidationLine('Kael opens the forge at dawn.', { id: 'line-b' }),
+  ];
+
+  const result = await reconcileTypeEntries([], lines, 0.7, batch);
+
+  assert.deepEqual(
+    result.map((m) => m.id),
+    ['new-1', 'line-b'],
+  );
+});
+
+test('a line written from several entries is a new memory with the source of the one it most resembles', async () => {
+  const batch = [
+    storedMemory('new-1', 'Elara closes the forge at dusk.', { source_messages: [[30, 32]] }),
+    storedMemory('new-2', 'The harbour master is feared in Port Varen.', {
+      source_messages: [[50, 52]],
+      witnessed_by: ['Kael'],
+    }),
+  ];
+  const lines = [
+    consolidationLine("Elara closes the forge at dusk and counts the day's coin with Kael."),
+  ];
+
+  const [result] = await reconcileTypeEntries([], lines, 0.7, batch);
+
+  assert.equal(result.id, lines[0].id, 'a new memory');
+  assert.deepEqual(result.source_messages, [[30, 32]]);
+  assert.equal(result.source_chat_id, 'chat-1');
+  assert.deepEqual(result.witnessed_by, ['Elara', 'Kael']);
+  assert.equal(result.retrieval_count, undefined, 'its use count starts over');
+});
+
 test('sortByTimeline returns memories in chronological order', () => {
   const sorted = sortByTimeline([
     { content: 'late', ts: 300 },
