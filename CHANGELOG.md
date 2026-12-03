@@ -433,6 +433,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   even if the pass reordered the list in the meantime.
 - The spoiler block under Perspectives & Secrets no longer snaps shut when
   the list is redrawn.
+- **Parts of the panel were unreadable on light themes.** The stylesheet
+  took 34 colours from theme variables that SillyTavern does not have, so
+  their fixed fallbacks always applied: light grey text and near-black
+  cards, whatever the theme. On a light theme that left the profile
+  display, status lines, placeholders, the entity type picker, the search
+  results and the recap card with next to no contrast (measured: 1.1 to
+  2.4 where 4.5 is the usual minimum). All neutral colours in the panel
+  are now derived from the theme's own text and panel colours. On dark
+  themes it looks the same as before.
 
 ### Changed
 

@@ -16,11 +16,33 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  *
- * Colors are either currentColor, low-opacity neutrals, or semantic values
- * so the panel adapts to any ST theme without hardcoding light/dark colors.
- * The only exceptions are the tooltip (dark bg + light text is the universal
- * convention) and the memory type badges (each type has a distinct hue).
+ * Neutral colours come from the palette below, which is derived from the
+ * theme's text colour, so the panel adapts to any ST theme without hardcoding
+ * light or dark. The only exceptions are the tooltip (dark bg + light text is
+ * the universal convention) and the memory type badges (each type has a
+ * distinct hue, with white text on it).
  */
+
+/* ── Palette ─────────────────────────────────────────────────────────────── */
+
+/* Every neutral in the panel and its dialogs is derived from the theme's text
+ * colour, so it stays readable on light and dark themes alike. SillyTavern
+ * defines --SmartThemeBodyColor (text), --SmartThemeBlurTintColor (panel
+ * background) and --SmartThemeBorderColor; the fallbacks only apply outside
+ * SillyTavern. */
+#smart_memory_settings,
+.sm_search_card,
+.sm_recap_card {
+  --sm-ink: var(--SmartThemeBodyColor, #dcdcd2);
+  --sm-ink-soft: color-mix(in srgb, var(--sm-ink) 85%, transparent);
+  --sm-ink-muted: color-mix(in srgb, var(--sm-ink) 70%, transparent);
+  --sm-tint: color-mix(in srgb, var(--sm-ink) 6%, transparent);
+  --sm-tint-strong: color-mix(in srgb, var(--sm-ink) 9%, transparent);
+  --sm-line: color-mix(in srgb, var(--sm-ink) 30%, transparent);
+  --sm-line-soft: color-mix(in srgb, var(--sm-ink) 12%, transparent);
+  --sm-card: var(--SmartThemeBlurTintColor, #1a1a2e);
+  --sm-accent: #7b68ee;
+}
 
 /* ── Block spacing ───────────────────────────────────────────────────────── */
 
@@ -317,7 +339,7 @@
   align-items: flex-start;
   gap: 6px;
   padding: 4px 6px;
-  background: var(--greyCAl, rgba(255, 255, 255, 0.05));
+  background: var(--sm-tint);
   border-radius: 4px;
   font-size: 0.875em;
 }
@@ -384,11 +406,11 @@
 }
 
 #smart_memory_settings .sm_importance_1 {
-  color: rgba(255, 255, 255, 0.25);
+  color: color-mix(in srgb, var(--sm-ink) 25%, transparent);
 }
 
 #smart_memory_settings .sm_importance_2 {
-  color: rgba(255, 255, 255, 0.55);
+  color: color-mix(in srgb, var(--sm-ink) 55%, transparent);
 }
 
 #smart_memory_settings .sm_importance_3 {
@@ -406,13 +428,13 @@
 }
 
 #smart_memory_settings .sm_expiration_scene {
-  color: rgba(255, 255, 255, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: color-mix(in srgb, var(--sm-ink) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sm-ink) 10%, transparent);
 }
 
 #smart_memory_settings .sm_expiration_session {
-  color: rgba(255, 255, 255, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: color-mix(in srgb, var(--sm-ink) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sm-ink) 18%, transparent);
 }
 
 #smart_memory_settings .sm_expiration_permanent {
@@ -527,8 +549,8 @@
 #smart_memory_settings .sm_memory_edit_input {
   flex: 1;
   min-height: 3em;
-  background: var(--greyCAl, rgba(255, 255, 255, 0.07));
-  border: 1px solid var(--border-color, #555);
+  background: var(--sm-tint-strong);
+  border: 1px solid var(--sm-line);
   border-radius: 3px;
   color: inherit;
   font-size: inherit;
@@ -570,7 +592,7 @@
   gap: 6px;
   align-items: center;
   padding: 6px 2px 2px;
-  border-top: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+  border-top: 1px solid var(--sm-line-soft);
   margin-top: 4px;
 }
 
@@ -592,7 +614,7 @@
 
 #smart_memory_settings .sm-type-picker-current {
   padding: 2px 18px 2px 6px;
-  border: 1px solid var(--border-color, #555);
+  border: 1px solid var(--sm-line);
   border-radius: 3px;
   color: #fff;
   white-space: nowrap;
@@ -619,7 +641,7 @@
   left: 0;
   min-width: 100%;
   z-index: 9999;
-  border: 1px solid var(--border-color, #555);
+  border: 1px solid var(--sm-line);
   border-radius: 0 0 3px 3px;
   overflow: hidden;
   margin-top: 1px;
@@ -703,8 +725,8 @@
 
 #smart_memory_settings .sm_add_memory_input {
   flex: 1;
-  background: var(--greyCAl, rgba(255, 255, 255, 0.07));
-  border: 1px solid var(--border-color, #555);
+  background: var(--sm-tint-strong);
+  border: 1px solid var(--sm-line);
   border-radius: 3px;
   color: inherit;
   font-size: inherit;
@@ -732,7 +754,7 @@
   align-items: flex-start;
   gap: 6px;
   padding: 4px 8px;
-  background: var(--greyCAl, rgba(255, 255, 255, 0.05));
+  background: var(--sm-tint);
   border-left: 3px solid oklch(62% 0.14 324);
   border-radius: 0 4px 4px 0;
   font-size: 0.875em;
@@ -792,7 +814,7 @@
 #smart_memory_settings .sm_pin_arc {
   flex-shrink: 0;
   padding: 2px 6px;
-  color: rgba(255, 255, 255, 0.35);
+  color: color-mix(in srgb, var(--sm-ink) 35%, transparent);
   opacity: 0.7;
   transition:
     opacity 0.15s,
@@ -801,7 +823,7 @@
 
 #smart_memory_settings .sm_pin_arc:hover {
   opacity: 1;
-  color: rgba(255, 255, 255, 0.7);
+  color: color-mix(in srgb, var(--sm-ink) 70%, transparent);
 }
 
 #smart_memory_settings .sm_pin_arc.sm_pin_active {
@@ -822,7 +844,7 @@
 
 #smart_memory_settings .sm_scene_item {
   padding: 4px 8px;
-  background: var(--greyCAl, rgba(255, 255, 255, 0.05));
+  background: var(--sm-tint);
   border-left: 3px solid oklch(62% 0.14 36);
   border-radius: 0 4px 4px 0;
   font-size: 0.875em;
@@ -905,20 +927,20 @@
   white-space: pre-wrap;
   padding: 6px 10px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: var(--SmartReplyColor, #ccc);
+  background: var(--sm-tint);
+  border: 1px solid var(--sm-line-soft);
+  color: var(--sm-ink-soft);
   min-height: 32px;
 }
 
 #smart_memory_settings .sm_profiles_display .sm-muted {
-  color: var(--SmartReplyColor, #aaa);
+  color: var(--sm-ink-muted);
   font-style: italic;
 }
 
 #smart_memory_settings .sm_profiles_section-label {
   font-weight: 600;
-  color: var(--SmartReplyColor, #ddd);
+  color: var(--sm-ink);
   margin-top: 8px;
   display: block;
 }
@@ -931,14 +953,14 @@
 
 #smart_memory_settings .sm_memory_retired {
   opacity: 0.45;
-  background: rgba(255, 255, 255, 0.02);
+  background: color-mix(in srgb, var(--sm-ink) 2%, transparent);
 }
 
 /* ── Canon status label ──────────────────────────────────────────────────── */
 
 #smart_memory_settings .sm_canon_status {
   font-size: 0.8em;
-  color: var(--SmartReplyColor, #999);
+  color: var(--sm-ink-muted);
   opacity: 0.75;
   margin-top: 4px;
   font-style: italic;
@@ -948,7 +970,7 @@
 
 #smart_memory_settings .sm_hardware_profile_label {
   font-size: 0.8em;
-  color: var(--SmartReplyColor, #999);
+  color: var(--sm-ink-muted);
   opacity: 0.75;
   margin-top: 4px;
   font-style: italic;
@@ -1003,7 +1025,7 @@
 
 #smart_memory_settings .sm_model_test_scenario {
   margin: 6px 0;
-  border: 1px solid var(--SmartReplyBorderColor, rgba(255, 255, 255, 0.1));
+  border: 1px solid var(--sm-line-soft);
   border-radius: 4px;
   padding: 4px 8px;
 }
@@ -1072,8 +1094,8 @@
   gap: 6px;
   padding: 4px 6px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--sm-ink) 3%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sm-ink) 6%, transparent);
   font-size: 0.875em;
   flex-wrap: wrap;
 }
@@ -1122,7 +1144,7 @@
 }
 
 #smart_memory_settings .sm_entity_type_unknown {
-  color: #999;
+  color: var(--sm-ink-muted);
   background: rgba(153, 153, 153, 0.1);
   border: 1px solid rgba(153, 153, 153, 0.25);
 }
@@ -1139,8 +1161,10 @@
 #smart_memory_settings .sm_entity_type_picker {
   position: absolute;
   z-index: 100;
-  background: var(--black-3, #222);
-  border: 1px solid var(--border-color, #555);
+  background: var(--sm-card);
+  color: var(--sm-ink);
+  backdrop-filter: blur(var(--SmartThemeBlurStrength, 10px));
+  border: 1px solid var(--sm-line);
   border-radius: 4px;
   padding: 4px;
   display: flex;
@@ -1161,7 +1185,7 @@
 }
 
 #smart_memory_settings .sm_entity_type_option:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--sm-ink) 8%, transparent);
 }
 
 #smart_memory_settings .sm_entity_merge_btn {
@@ -1172,14 +1196,14 @@
 
 #smart_memory_settings .sm_entity_name {
   font-weight: 600;
-  color: var(--SmartReplyColor, #ddd);
+  color: var(--sm-ink);
   flex: 1;
   min-width: 80px;
 }
 
 #smart_memory_settings .sm_entity_meta {
   font-size: 0.8em;
-  color: var(--SmartReplyColor, #999);
+  color: var(--sm-ink-muted);
   opacity: 0.7;
   white-space: nowrap;
 }
@@ -1209,7 +1233,7 @@
 #smart_memory_settings .sm_entity_timeline {
   margin: 2px 0 6px 12px;
   padding: 8px 10px;
-  border-left: 2px solid rgba(255, 255, 255, 0.15);
+  border-left: 2px solid color-mix(in srgb, var(--sm-ink) 15%, transparent);
   background: rgba(0, 0, 0, 0.15);
   border-radius: 0 4px 4px 0;
 }
@@ -1217,7 +1241,7 @@
 #smart_memory_settings .sm_entity_timeline_header {
   font-size: 0.8em;
   font-weight: 600;
-  color: var(--SmartReplyColor, #bbb);
+  color: var(--sm-ink-soft);
   margin-bottom: 8px;
 }
 
@@ -1246,13 +1270,13 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.35);
+  background: color-mix(in srgb, var(--sm-ink) 35%, transparent);
   flex-shrink: 0;
   margin-top: 4px;
 }
 
 #smart_memory_settings .sm_timeline_entry_retired .sm_timeline_dot {
-  background: rgba(255, 255, 255, 0.15);
+  background: color-mix(in srgb, var(--sm-ink) 15%, transparent);
 }
 
 #smart_memory_settings .sm_timeline_body {
@@ -1265,13 +1289,13 @@
 
 #smart_memory_settings .sm_timeline_when {
   font-size: 0.75em;
-  color: var(--SmartReplyColor, #999);
+  color: var(--sm-ink-muted);
   opacity: 0.7;
   white-space: nowrap;
 }
 
 #smart_memory_settings .sm_timeline_text {
-  color: var(--SmartReplyColor, #ccc);
+  color: var(--sm-ink-soft);
   line-height: 1.4;
   width: 100%;
 }
@@ -1335,9 +1359,9 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #888;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--sm-ink-muted);
+  background: var(--sm-tint-strong);
+  border: 1px solid color-mix(in srgb, var(--sm-ink) 12%, transparent);
   border-radius: 3px;
   padding: 1px 5px;
   margin-right: 4px;
@@ -1347,7 +1371,7 @@
 /* ── Shared helpers ──────────────────────────────────────────────────────── */
 
 #smart_memory_settings .sm_no_char {
-  color: var(--SmartReplyColor, #aaa);
+  color: var(--sm-ink-muted);
   font-style: italic;
   font-size: 0.9em;
   padding: 4px 0;
@@ -1355,7 +1379,7 @@
 
 #smart_memory_settings hr {
   margin: 8px 0;
-  border-color: var(--greyCAl, rgba(255, 255, 255, 0.1));
+  border-color: var(--sm-line-soft);
 }
 
 /* ── Memory search overlay (/sm-search) ─────────────────────────────────── */
@@ -1380,8 +1404,10 @@
 }
 
 .sm_search_card {
-  background: var(--black-2, #1a1a2e);
-  border: 1px solid var(--border-color, #444);
+  background: var(--sm-card);
+  color: var(--sm-ink);
+  backdrop-filter: blur(var(--SmartThemeBlurStrength, 10px));
+  border: 1px solid var(--SmartThemeBorderColor, #444);
   border-radius: 8px;
   padding: 20px 24px;
   max-width: 680px;
@@ -1431,8 +1457,8 @@
 }
 
 .sm_search_badge_tier {
-  background: var(--black-4, #2c2c4a);
-  color: var(--text-muted, #aaa);
+  background: var(--sm-tint-strong);
+  color: var(--sm-ink-muted);
 }
 
 .sm_search_content {
@@ -1687,8 +1713,10 @@
 }
 
 .sm_recap_card {
-  background: var(--black-2, #1a1a2e);
-  border: 1px solid var(--border-color, #444);
+  background: var(--sm-card);
+  color: var(--sm-ink);
+  backdrop-filter: blur(var(--SmartThemeBlurStrength, 10px));
+  border: 1px solid var(--SmartThemeBorderColor, #444);
   border-radius: 8px;
   padding: 24px;
   max-width: 580px;
@@ -1739,9 +1767,9 @@
   letter-spacing: 0.02em;
   padding: 1px 5px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--SmartColor, #7b68ee) 20%, transparent);
-  color: var(--SmartColor, #7b68ee);
-  border: 1px solid color-mix(in srgb, var(--SmartColor, #7b68ee) 40%, transparent);
+  background: color-mix(in srgb, var(--sm-accent) 20%, transparent);
+  color: var(--sm-accent);
+  border: 1px solid color-mix(in srgb, var(--sm-accent) 40%, transparent);
   vertical-align: middle;
   margin-left: 5px;
   white-space: nowrap;
@@ -1910,7 +1938,7 @@ body.sm-read-only .mes_edit_delete {
      background it made the dialog's text invisible. */
   background: var(--SmartThemeBlurTintColor, #1a1a1a);
   color: var(--SmartThemeBodyColor, #dcdcd2);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
   border-radius: 8px;
   padding: 20px 24px;
   max-width: 400px;
