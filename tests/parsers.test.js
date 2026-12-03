@@ -12,6 +12,7 @@ import {
   formatChatExcerpt,
   fillTemplate,
   parseTriggerBatchResponse,
+  parseTriggerResponse,
   parseProfileOutput,
   parseRelationshipDeltaResponse,
   parseDescriptorList,
@@ -799,4 +800,20 @@ test('parseDescriptorList: reads the relationship form', () => {
   // Nothing that is only punctuation, digits or a bare magnitude becomes a descriptor.
   assert.deepEqual(parseDescriptorList('123, (high), high, !!!, '), []);
   assert.deepEqual(parseDescriptorList(''), []);
+});
+
+test('parseTriggerResponse: keeps trigger words in other scripts', () => {
+  assert.deepEqual(parseTriggerResponse('кузница, огонь, ожог', 'У Элары шрам на руке.'), [
+    'кузница',
+    'огонь',
+    'ожог',
+  ]);
+  // Words that are already in the memory are still left out, in any script.
+  assert.deepEqual(parseTriggerResponse('шрам, кузница', 'У Элары шрам на руке.'), ['кузница']);
+  // English is unchanged.
+  assert.deepEqual(parseTriggerResponse("forge, don't, fire!", 'Elara has a burn scar.'), [
+    'forge',
+    'dont',
+    'fire',
+  ]);
 });

@@ -53,6 +53,7 @@
  */
 
 import { MEMORY_TYPES, SESSION_TYPES, generateMemoryId } from './constants.js';
+import { splitWords } from './similarity.js';
 
 // ---- Shared helpers -----------------------------------------------------
 
@@ -576,24 +577,18 @@ export function parseProfileOutput(response) {
  * @returns {string[]} Filtered, lowercased trigger tokens.
  */
 export function parseTriggerResponse(response, memoryContent) {
-  const contentWords = new Set(
-    String(memoryContent || '')
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter((w) => w.length >= 3),
-  );
+  const contentWords = new Set(splitWords(memoryContent).filter((w) => w.length >= 3));
   return String(response || '')
     .split(/[,\n]/)
     .flatMap((t) =>
       t
         .trim()
         .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, '')
+        .replace(/[^\p{L}\p{M}\p{N}\s]/gu, '')
         .trim()
         .split(/\s+/),
     )
-    .filter((t) => t.length >= 3 && t.length <= 40 && /[a-z]/.test(t) && !contentWords.has(t))
+    .filter((t) => t.length >= 3 && t.length <= 40 && /\p{L}/u.test(t) && !contentWords.has(t))
     .slice(0, 6);
 }
 

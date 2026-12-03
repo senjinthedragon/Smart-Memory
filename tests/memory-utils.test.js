@@ -18,7 +18,10 @@ import {
   snapshotForUserEdits,
   sortByTimeline,
   trimByPriority,
+  keywordSet,
+  deriveTriggers,
 } from '../memory-utils.js';
+import { splitWords } from '../similarity.js';
 
 test('trimByPriority keeps high-importance memories over low-importance ones', () => {
   const memories = [
@@ -506,4 +509,42 @@ test('removeMemoryAt removes a memory that has no id, by position', () => {
     memories.map((m) => m.id),
     ['b'],
   );
+});
+
+test('splitWords keeps words of every script and gives the same result for English', () => {
+  assert.deepEqual(splitWords("Elara's forge, near Port-Varen (2 days)."), [
+    'elara',
+    's',
+    'forge',
+    'near',
+    'port',
+    'varen',
+    '2',
+    'days',
+  ]);
+  assert.deepEqual(splitWords('Café Élan, naïve'), ['café', 'élan', 'naïve']);
+  assert.deepEqual(splitWords('Элара доверяет Финну.'), ['элара', 'доверяет', 'финну']);
+  assert.deepEqual(splitWords('Η Ελάρα εμπιστεύεται'), ['η', 'ελάρα', 'εμπιστεύεται']);
+  assert.deepEqual(splitWords(''), []);
+  assert.deepEqual(splitWords(null), []);
+});
+
+test('keywords and trigger candidates exist for text that is not English', () => {
+  // With an a-z-only pattern these were empty sets: no keyword relevance and
+  // no trigger words for a roleplay in Russian.
+  assert.deepEqual([...keywordSet('Элара выросла возле порта Варен.')].sort(), [
+    'варен',
+    'возле',
+    'выросла',
+    'порта',
+    'элара',
+  ]);
+  assert.deepEqual(deriveTriggers('Элара выросла возле порта Варен.', ['Элара']).sort(), [
+    'варен',
+    'возле',
+    'выросла',
+    'порта',
+  ]);
+  // An accented word stays one word.
+  assert.ok(keywordSet('She owns the café near the harbour.').has('café'));
 });

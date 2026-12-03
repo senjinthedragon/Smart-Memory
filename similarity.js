@@ -25,9 +25,33 @@
  *
  * cosineSimilarity     - cosine similarity between two equal-length vectors
  * jaccardSimilarity    - word-overlap similarity between two strings
+ * splitWords           - the lowercased words of a text, in any script
  * STATE_CHANGE_PATTERNS - regexes that signal a state change vs. a restatement
  * hasStateChangeMarker - returns true when text contains a state-change signal
  */
+
+/**
+ * The words of a text, lowercased: runs of letters and digits, split at
+ * everything else.
+ *
+ * Letters of every script count. The patterns this replaces knew only a-z and
+ * 0-9, so Cyrillic or Greek text had no words at all and an accented word was
+ * cut in pieces ("café" gave "caf"): keyword relevance and trigger words did
+ * nothing for roleplay in those languages. For plain English text the result
+ * is the same as before.
+ *
+ * Scripts written without spaces (Chinese, Japanese, Thai) come out as whole
+ * phrases, not words. Keyword matching stays weak there.
+ *
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function splitWords(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .filter(Boolean);
+}
 
 /**
  * Computes cosine similarity between two equal-length vectors.

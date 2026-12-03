@@ -46,7 +46,7 @@
  * the embedFn parameter so tests can run under plain Node without loading extensions.js.
  */
 
-import { cosineSimilarity, jaccardSimilarity } from './similarity.js';
+import { cosineSimilarity, jaccardSimilarity, splitWords } from './similarity.js';
 
 function tokenSet(text) {
   return new Set((text || '').toLowerCase().split(/\s+/).filter(Boolean));
@@ -122,13 +122,7 @@ function normalizeExpiration(value, fallback = 'session') {
 }
 
 export function keywordSet(text) {
-  return new Set(
-    String(text || '')
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter((w) => w.length >= 3 && !STOPWORDS.has(w)),
-  );
+  return new Set(splitWords(text).filter((w) => w.length >= 3 && !STOPWORDS.has(w)));
 }
 
 function buildKeywordFrequency(memories) {
@@ -166,11 +160,7 @@ export function deriveTriggers(content, excludeNames = []) {
   const excluded = new Set(excludeNames.map((n) => n.toLowerCase().trim()));
   return [
     ...new Set(
-      String(content || '')
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length >= 4 && !STOPWORDS.has(w) && !excluded.has(w)),
+      splitWords(content).filter((w) => w.length >= 4 && !STOPWORDS.has(w) && !excluded.has(w)),
     ),
   ];
 }
@@ -758,7 +748,7 @@ export function hybridScore(mem, context = {}) {
   // Capped at 3 hits so a single verbose memory cannot dominate the budget.
   let triggerBonus = 0;
   if (recentText) {
-    const recentWords = new Set(recentText.split(/\W+/).filter((w) => w.length >= 4));
+    const recentWords = new Set(splitWords(recentText).filter((w) => w.length >= 4));
     let hits = 0;
     // LLM-suggested triggers (Profile B): higher bonus per hit because they add
     // signal beyond what direct content matching already provides.

@@ -400,6 +400,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Riker: wary" was skipped because the name was cut at its hyphen.
 - The relationship edit form accepts "( high)" and "(low )" with spaces, and
   no longer saves an empty descriptor.
+- **Keyword relevance and trigger words only worked for unaccented Latin
+  text.** The code that splits text into words knew a-z and 0-9. For a
+  roleplay in Russian, Greek, Arabic, Hindi or any other script a memory had
+  no keywords at all: memories were never pulled into the prompt because the
+  current turn mentioned them, and no trigger words were stored. Accented
+  words were cut in pieces ("café" gave "caf"). Words are now recognised in
+  every script. English text is split exactly as before. Languages written
+  without spaces between words (Chinese, Japanese, Thai) are still matched
+  poorly: a whole phrase counts as one word there.
 
 ### Changed
 

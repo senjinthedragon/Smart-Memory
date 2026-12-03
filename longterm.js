@@ -105,6 +105,7 @@ import {
 } from './memory-utils.js';
 import { generateTriggersForMemories } from './triggers.js';
 import { batchVerify, getEmbeddingBatch, getHardwareProfile } from './embeddings.js';
+import { splitWords } from './similarity.js';
 import { smLog } from './logging.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
@@ -1131,7 +1132,7 @@ export async function injectMemories(characterName, updateTelemetry = false) {
     .join(' ')
     .toLowerCase();
   // Significant words only (4+ chars) to avoid spurious matches on short words.
-  const recentWords = new Set(recentText.split(/\W+/).filter((w) => w.length >= 4));
+  const recentWords = new Set(splitWords(recentText).filter((w) => w.length >= 4));
 
   // Split trimmed into contextually relevant and regular memories.
   // A memory is considered contextually relevant when at least one significant
