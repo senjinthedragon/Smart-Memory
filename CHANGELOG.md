@@ -646,6 +646,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (storage, prompts, limits). Session memory gains what only long-term had:
   a memory can no longer retire itself, and a consolidated entry written
   from several others gets a source range.
+- **The architecture page matches the code again**
+  (`docs/architecture.html`). Orchestration is `pipeline.js` with one
+  pipeline for solo and group chats, deduplication and consolidation name
+  `memory-tier.js` (the page named a `consolidation.js` that never existed),
+  and three statements that were wrong are corrected: consolidation runs
+  after extraction on what is stored, a merged entry is not retired, and an
+  unconfirmed memory loses confidence slowly instead of being dropped.
 - **The long-term and the session list in the panel are drawn by one
   function.** They were two copies of 200 lines that differed in small,
   accidental ways. Three things change with it: saving an edit of a

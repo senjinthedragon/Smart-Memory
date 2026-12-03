@@ -561,29 +561,30 @@
       <div class="section-head">
         <div class="title-wrap">
           <span class="num">02 · Control</span>
-          <h2>🎛️ Orchestration — <code style="font-family:var(--mono);font-size:18px;color:var(--ink-2)">index.js</code></h2>
+          <h2>🎛️ Orchestration - <code style="font-family:var(--mono);font-size:18px;color:var(--ink-2)">pipeline.js</code></h2>
         </div>
-        <div class="blurb">Solo vs. group flows, message-count gating, and clean abort on mid-operation chat change.</div>
+        <div class="blurb">One pipeline for solo and group chats. Message-count gating, one extraction pass, clean stop on chat change.</div>
       </div>
       <div class="nodes cols-3">
         <div class="node">
-          <div class="ntitle">Solo chat flow <span class="tag">OR1</span></div>
+          <div class="ntitle">Turn scheduling <span class="tag">OR1</span></div>
           <ul>
-            <li>messagesSinceLastExtraction counter</li>
-            <li class="mute">batches every N messages</li>
+            <li>scheduleTurn: solo message or finished group round</li>
+            <li class="mute">extraction batches every N messages</li>
           </ul>
         </div>
         <div class="node">
-          <div class="ntitle">Group chat flow <span class="tag">OR2</span></div>
+          <div class="ntitle">Extraction pass <span class="tag">OR2</span></div>
           <ul>
-            <li>sceneMessageBuffer · roundResponders</li>
-            <li class="mute">per-round batching</li>
+            <li>runExtractionPass: per turn, Memorize Chat, /sm-extract</li>
+            <li class="mute">a failed call leaves the read position where it was</li>
           </ul>
         </div>
         <div class="node">
-          <div class="ntitle">CHAT_SWITCHED sentinel <span class="tag">OR3</span></div>
+          <div class="ntitle">Chat-switch guard <span class="tag">OR3</span></div>
           <ul>
-            <li>clean abort on mid-operation chat change</li>
+            <li>checked after every model call</li>
+            <li class="mute">nothing is written or injected into a chat that was left</li>
           </ul>
         </div>
       </div>
@@ -822,9 +823,9 @@
       <div class="section-head">
         <div class="title-wrap">
           <span class="num">06 · Dedup</span>
-          <h2>🔍 Deduplication — <code style="font-family:var(--mono);font-size:18px;color:var(--ink-2)">embeddings.js + similarity.js</code></h2>
+          <h2>🔍 Deduplication - <code style="font-family:var(--mono);font-size:18px;color:var(--ink-2)">embeddings.js + memory-tier.js</code></h2>
         </div>
-        <div class="blurb">Embeddings preferred, Jaccard fallback. Classifier decides keep / supersede / re-confirm / drop.</div>
+        <div class="blurb">Embeddings preferred, Jaccard fallback. Classifier decides keep / supersede / re-confirm / drop. Both memory tiers share the steps.</div>
       </div>
 
       <div class="nodes cols-4">
@@ -856,7 +857,7 @@
           <ul>
             <li class="k">passed (new)</li>
             <li class="k">superseded (state-change update)</li>
-            <li class="k">uncertain (model confirmation)</li>
+            <li class="k">uncertain → SAME / UPDATE / INDEPENDENT</li>
             <li class="k">rejected (duplicate)</li>
           </ul>
         </div>
@@ -873,7 +874,7 @@
           <ul>
             <li>unconfirmed counter per memory</li>
             <li>boost + reset on re-extraction</li>
-            <li class="k">drop after 10 unconfirmed passes</li>
+            <li class="k">slow decay after 10 unconfirmed passes</li>
           </ul>
         </div>
         <div class="node">
@@ -889,7 +890,7 @@
             <li class="k">DE1 → DE2 + DE7</li>
             <li class="k">DE3 ⇢ DE2 (fallback)</li>
             <li class="k">DE2 → DE4 → DE5 + DE6</li>
-            <li class="mute">classified writes → Consolidation</li>
+            <li class="mute">stored memories → Consolidation</li>
           </ul>
         </div>
       </div>
@@ -900,27 +901,27 @@
       <div class="section-head">
         <div class="title-wrap">
           <span class="num">07 · Consolidation</span>
-          <h2>🧩 Consolidation — <code style="font-family:var(--mono);font-size:18px;color:var(--ink-2)">consolidation.js</code></h2>
+          <h2>🧩 Consolidation - <code style="font-family:var(--mono);font-size:18px;color:var(--ink-2)">memory-tier.js</code></h2>
         </div>
-        <div class="blurb">Fires after dedup classification, before storage write. Per-type thresholds; LLM merges near-identical entries into richer single ones.</div>
+        <div class="blurb">Runs after extraction, on what is stored. Per-type thresholds; the LLM folds a batch of new entries into the stable base of that type.</div>
       </div>
 
       <div class="nodes cols-3">
         <div class="node">
           <div class="ntitle">Trigger <span class="tag">CN1</span></div>
           <ul>
-            <li>fires when entry count for a type crosses its threshold</li>
+            <li>fires when the new entries of a type reach its threshold</li>
             <li>per-type counters tracked independently</li>
-            <li class="mute">runs after dedup · before storage write</li>
+            <li class="mute">runs after the extraction pass</li>
           </ul>
         </div>
         <div class="node">
           <div class="ntitle">Merge prompt <span class="tag">CN2</span></div>
           <ul>
-            <li>collects candidates for a single type</li>
+            <li>new batch + stable base of a single type</li>
             <li>asks model to merge near-identical / redundant entries</li>
             <li class="k">output: fewer, richer entries</li>
-            <li class="mute">replaced entries retired via supersession</li>
+            <li class="mute">a merged entry keeps its id, source messages and witnesses</li>
           </ul>
         </div>
         <div class="node">
