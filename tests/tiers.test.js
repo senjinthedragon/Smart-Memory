@@ -151,6 +151,96 @@ test('long-term extraction asks for relationships only when Relationship History
   assert.ok(Object.keys(loadRelationshipHistory('Elara')).length > 0);
 });
 
+const TWO_FACTS =
+  '[fact:2:permanent:entity=Elara/character] Elara grew up near Port Varen on the south coast.\n' +
+  '[fact:2:permanent:entity=Elara/character] Elara has a burn scar on her right forearm.';
+
+test('a pass that finds nothing new still updates relationships and confirms what it re-read', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  let longtermAnswer = TWO_FACTS;
+  const calls = scriptedModel({
+    longterm: () => longtermAnswer,
+    relationships: 'Elara -> User: trusting(medium)',
+  });
+  assert.equal(await extractAndStoreMemories('Elara', host.chat), 2);
+  calls.length = 0;
+
+  // Second pass: the model returns one fact that is already stored.
+  longtermAnswer =
+    '[fact:2:permanent:entity=Elara/character] Elara grew up near Port Varen on the south coast.';
+  const added = await extractAndStoreMemories('Elara', host.chat);
+
+  assert.equal(added, 0);
+  assert.deepEqual(tasks(calls), ['longterm', 'relationships']);
+  const [portVaren, scar] = loadCharacterMemories('Elara');
+  assert.equal(portVaren.unconfirmed_since, 0, 're-extracted: confirmed');
+  assert.equal(scar.unconfirmed_since, 2, 'not re-extracted in either pass');
+});
+
+test('an answer of NONE counts as a pass; a failed call changes nothing', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  let longtermAnswer = TWO_FACTS;
+  const calls = scriptedModel({
+    longterm: () => longtermAnswer,
+    relationships: 'Elara -> User: trusting(medium)',
+  });
+  await extractAndStoreMemories('Elara', host.chat);
+  const before = loadCharacterMemories('Elara').map((m) => m.unconfirmed_since);
+
+  // The model looked and found nothing worth storing.
+  longtermAnswer = 'NONE';
+  calls.length = 0;
+  assert.equal(await extractAndStoreMemories('Elara', host.chat), 0);
+  assert.deepEqual(tasks(calls), ['longterm', 'relationships']);
+  const afterNone = loadCharacterMemories('Elara').map((m) => m.unconfirmed_since);
+  assert.deepEqual(
+    afterNone,
+    before.map((n) => n + 1),
+  );
+
+  // The call failed or was aborted: nothing is asked or changed after it.
+  longtermAnswer = '';
+  calls.length = 0;
+  assert.equal(await extractAndStoreMemories('Elara', host.chat), 0);
+  assert.deepEqual(tasks(calls), ['longterm']);
+  assert.deepEqual(
+    loadCharacterMemories('Elara').map((m) => m.unconfirmed_since),
+    afterNone,
+  );
+
+  // The model answered with something that is not a memory list.
+  longtermAnswer = 'Elara smiles and hands over the blade.';
+  calls.length = 0;
+  assert.equal(await extractAndStoreMemories('Elara', host.chat), 0);
+  assert.deepEqual(tasks(calls), ['longterm', 'relationships']);
+  assert.deepEqual(
+    loadCharacterMemories('Elara').map((m) => m.unconfirmed_since),
+    afterNone,
+    'an unreadable answer does not count against the stored memories',
+  );
+});
+
+test('session extraction counts a pass that finds nothing new', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  let answer =
+    '[scene:2:session] The forge is dim, lit by a single flame.\n' +
+    '[revelation:3:session] Elara grew up in Port Varen near the Ashwood.';
+  scriptedModel({ session: () => answer });
+  await extractSessionMemories(host.chat);
+  const before = host.chatMetadata[META_KEY].sessionMemories.map((m) => m.unconfirmed_since);
+
+  answer = 'NONE';
+  assert.equal(await extractSessionMemories(host.chat), 0);
+
+  assert.deepEqual(
+    host.chatMetadata[META_KEY].sessionMemories.map((m) => m.unconfirmed_since),
+    before.map((n) => n + 1),
+  );
+});
+
 test('trigger keywords for the memories of one pass are asked for in a single call', async () => {
   setup({ relationships_enabled: false, longterm_triggers_enabled: true });
   host.chat = makeChat(SHORT_CHAT);

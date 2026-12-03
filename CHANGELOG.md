@@ -64,6 +64,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shared tier was in the prompt twice and one character was given another
   character's memories. The block is now rebuilt for each member before
   they generate.
+- **Relationship History is updated on every memory pass, not only when
+  a new long-term memory is stored.** The relationship step sat behind
+  three early exits in long-term extraction: when the model found nothing
+  new, when everything it found was already stored, and when its answer
+  could not be read, the pass ended before relationships were looked at.
+  In a long chat most passes add no new long-term memory, so relationship
+  changes in those stretches were never recorded. The same exits skipped
+  three other things, for long-term and session memories alike: facts the
+  model extracted again were not counted as confirmed, the slow confidence
+  fade of memories that are never mentioned again did not advance, and
+  older memories without trigger keywords were not filled in. All of it
+  now runs on every pass. A model call that fails or is aborted still
+  changes nothing.
 - **`/sm-extract` now does what an automatic pass does.** The command had
   its own older copy of the extraction steps. In a group chat it only
   extracted for whichever member had spoken last. It ignored the on/off

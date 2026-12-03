@@ -481,12 +481,22 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
 
     smLog(`[SmartMemory] Raw extraction response for "${characterName}":`, response);
 
-    if (!response || response.trim().toUpperCase() === 'NONE') return 0;
+    // No answer at all means the call failed or was aborted: leave the store
+    // exactly as it is.
+    if (!response) return 0;
 
-    const parsed = parseExtractionOutput(response);
-    if (parsed.length === 0) {
+    // The model may find nothing new in these messages, or only facts that
+    // are already stored. The pass still has work to do then: re-extracted
+    // facts count as confirmations, the others move toward confidence decay,
+    // older memories get their trigger keywords, and the relationship history
+    // is updated. Only the steps that need new memories are skipped.
+    const saidNone = response.trim().toUpperCase() === 'NONE';
+    const parsed = saidNone ? [] : parseExtractionOutput(response);
+    // An answer that cannot be read says nothing about the stored memories,
+    // so it neither confirms them nor counts against them.
+    const answered = saidNone || parsed.length > 0;
+    if (!answered) {
       smLog('[SmartMemory] Extraction response produced no parseable lines. Check format above.');
-      return 0;
     }
 
     const {
@@ -494,11 +504,10 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
       superseded: supersessionMap,
       confirmed: confirmedIds,
     } = await verifyLongtermCandidates(parsed, activeMemories);
-    if (newMemories.length === 0) {
+    if (parsed.length > 0 && newMemories.length === 0) {
       smLog(
         `[SmartMemory] All ${parsed.length} extracted candidates were duplicates of existing memories.`,
       );
-      return 0;
     }
 
     // Tag each new memory with the source message range and chat ID so users
@@ -521,7 +530,10 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
     const maxMemories = settings.longterm_max_memories || 25;
     // Merge new memories into the active set. Result includes both existing
     // active entries and the newly accepted candidates.
-    const merged = mergeMemories(activeMemories, newMemories, maxMemories);
+    const merged =
+      newMemories.length > 0
+        ? mergeMemories(activeMemories, newMemories, maxMemories)
+        : [...activeMemories];
 
     // Apply supersession links. For each candidate that supersedes an existing
     // memory: mark the old memory as retired (superseded_by + valid_to) and
@@ -585,7 +597,7 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
     // freshness) does, so impactful memories remain prioritised even as they fade.
     const DECAY_THRESHOLD = 10;
     const now = Date.now();
-    for (const mem of finalActive) {
+    for (const mem of answered ? finalActive : []) {
       if (confirmedIds.has(mem.id)) {
         mem.last_confirmed_ts = now;
         mem.confidence = Math.min(1.0, (mem.confidence ?? 1.0) + 0.05);

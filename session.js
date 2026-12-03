@@ -330,14 +330,22 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
 
     smLog('[SmartMemory] Session extraction response:', response);
 
-    if (!response || response.trim().toUpperCase() === 'NONE') return 0;
+    // No answer at all means the call failed or was aborted: leave the store
+    // exactly as it is.
+    if (!response) return 0;
+
+    // With nothing new in these messages the pass still counts confirmations
+    // and moves the other memories toward confidence decay (see the same step
+    // in longterm.js). An answer that cannot be read does neither.
+    const saidNone = response.trim().toUpperCase() === 'NONE';
+    const parsed = saidNone ? [] : parseSessionOutput(response);
+    const answered = saidNone || parsed.length > 0;
 
     const {
       verified: incoming,
       superseded: supersessionMap,
       confirmed: confirmedIds,
-    } = await verifySessionCandidates(parseSessionOutput(response), existing);
-    if (incoming.length === 0) return 0;
+    } = await verifySessionCandidates(parsed, existing);
 
     // Tag each new memory with the source message range so users can jump back
     // to the passage that prompted the extraction.
@@ -350,7 +358,8 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
     }
 
     const max = settings.session_max_memories ?? 30;
-    const merged = await deduplicateSession(existing, incoming, max);
+    const merged =
+      incoming.length > 0 ? await deduplicateSession(existing, incoming, max) : [...existing];
 
     // Apply supersession links. For each candidate that supersedes an existing
     // memory: mark the old memory as retired (superseded_by + valid_to) and
@@ -388,7 +397,7 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
     // Confidence decay pass - mirrors the long-term logic.
     const DECAY_THRESHOLD = 10;
     const now = Date.now();
-    for (const mem of finalActive) {
+    for (const mem of answered ? finalActive : []) {
       if (confirmedIds.has(mem.id)) {
         mem.last_confirmed_ts = now;
         mem.confidence = Math.min(1.0, (mem.confidence ?? 1.0) + 0.05);
