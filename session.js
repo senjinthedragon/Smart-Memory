@@ -25,6 +25,10 @@
  * capturing scene details, named objects, specific revelations - but do not
  * survive past the current chat.
  *
+ * The steps this tier shares with the long-term tier (verifying new entries,
+ * supersession links, confidence decay, the retired pool, entity links and
+ * the consolidation pass) are in memory-tier.js.
+ *
  * loadSessionMemories        - returns the current session memory array
  * saveSessionMemories        - persists the session memory array to chatMetadata
  * clearSessionMemories       - empties session memories for the current chat
@@ -49,35 +53,25 @@ import {
   META_KEY,
   PROMPT_KEY_SESSION,
   SESSION_TYPES,
-  MAX_RETIRED_POOL,
   EXTRACTION_MAX_CHARS,
 } from './constants.js';
 import {
   applyGraphDefaults,
   loadSessionEntityRegistry,
   saveSessionEntityRegistry,
-  resolveEntityNames,
   reconcileEntityRegistry,
 } from './graph-migration.js';
 import { buildSessionExtractionPrompt, buildSessionConsolidationPrompt } from './prompts.js';
 import { parseSessionOutput, formatChatExcerpt, fillTemplate } from './parsers.js';
-import {
-  batchVerify,
-  dropNearDuplicates,
-  getEmbeddingBatch,
-  cosineSimilarity,
-  getHardwareProfile,
-} from './embeddings.js';
+import { getEmbeddingBatch, cosineSimilarity, getHardwareProfile } from './embeddings.js';
 import { loadCharacterMemories, formatMemoriesForPrompt } from './longterm.js';
 import {
   buildCurrentSceneStateBlock,
   prioritizeMemories,
   hybridPrioritize,
   extractTurnEntityMentions,
-  reconcileTypeEntries,
   selectProtectedMemories,
   sortByTimeline,
-  trimByPriority,
   snapshotForUserEdits,
   carryOverUserEdits,
   getInjectBudget,
@@ -85,60 +79,26 @@ import {
   removeMemoryAt,
 } from './memory-utils.js';
 import { generateTriggersForMemories } from './triggers.js';
+import {
+  verifyCandidates,
+  linkSupersessions,
+  applyConfirmations,
+  retiredPoolAfter,
+  linkEntities,
+  consolidationThresholds,
+  consolidateTier,
+} from './memory-tier.js';
 import { smLog } from './logging.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
 import { MACRO_NAMES, setMacroContent, isMacroActive } from './macros.js';
 import { reportTierTrimStats } from './trim-stats.js';
 
-/**
- * Filters session memory candidates against existing entries, removing
- * near-duplicates and entries that fail basic quality checks. Identifies
- * supersessions (state-change updates that should retire an existing memory).
- *
- * All texts are embedded in a single batch API call so nomic-embed-text only
- * needs to load once per verification pass rather than once per candidate.
- * Falls back to Jaccard word-overlap when embeddings are unavailable.
- *
- * @param {Array} candidates - Newly extracted session memory objects.
- * @param {Array} existing   - Active (non-retired) session memories.
- * @returns {Promise<{verified: Array, superseded: Map<string, string>, confirmed: Set<string>}>}
- *   verified  - Candidates that passed dedup and should be added.
- *   superseded - Map from candidate content (lowercase) to the id of the
- *                existing memory it replaces.
- *   confirmed  - Set of existing memory ids re-extracted this pass (still true).
- */
-async function verifySessionCandidates(candidates, existing) {
-  if (!Array.isArray(candidates) || candidates.length === 0) {
-    return { verified: [], superseded: new Map(), confirmed: new Set() };
-  }
-
-  const seen = new Set();
-  const filtered = candidates.filter((mem) => {
-    const text = String(mem.content || '').trim();
-    if (text.length < 5 || text.length > 240) return false;
-    const key = `${mem.type}|${text.toLowerCase()}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-
-  if (filtered.length === 0) return { verified: [], superseded: new Map(), confirmed: new Set() };
-
-  // The session tier does not ask the model about same-topic pairs. A
-  // candidate that scored as a duplicate without a state-change marker is the
-  // stored entry again in other words: dropped, and the entry is confirmed.
-  const result = await batchVerify(filtered, existing);
-  dropNearDuplicates(result);
-  const { passed, superseded, confirmed } = result;
-  const verified = filtered.filter((m) =>
-    passed.has(
-      String(m.content || '')
-        .toLowerCase()
-        .trim(),
-    ),
-  );
-  return { verified, superseded, confirmed };
-}
+// What a newly extracted session memory must pass before it is stored
+// (verifyCandidates). Session details are short, so the lower limit is below
+// the long-term one. The session tier does not spend a model call on a new
+// entry that resembles a stored one: it is stored unless it scored as a
+// duplicate, and replaces the stored entry when it carries a change marker.
+const CANDIDATE_RULES = { minLength: 5, maxLength: 240 };
 
 // ---- Storage (chatMetadata) ---------------------------------------------
 
@@ -381,7 +341,7 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
       verified: incoming,
       superseded: supersessionMap,
       confirmed: confirmedIds,
-    } = await verifySessionCandidates(parsed, existing);
+    } = await verifyCandidates(parsed, existing, CANDIDATE_RULES);
 
     // Tag each new memory with the source message range so users can jump back
     // to the passage that prompted the extraction.
@@ -404,49 +364,20 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
       ? sourceMessages[1]
       : Math.max(0, (getContext().chat?.length ?? 1) - 1);
 
-    const newlyRetiredIds = new Set();
-    for (const [candText, oldId] of supersessionMap) {
-      const newMem = merged.find(
-        (m) =>
-          String(m.content || '')
-            .toLowerCase()
-            .trim() === candText,
-      );
-      const oldMem = existing.find((m) => m.id === oldId);
-
-      if (newMem && oldMem && !oldMem.superseded_by) {
-        if (!newMem.supersedes) newMem.supersedes = [];
-        if (!newMem.supersedes.includes(oldId)) newMem.supersedes.push(oldId);
-        newMem.valid_from = newMem.valid_from ?? messageIndex;
-
-        oldMem.superseded_by = newMem.id;
-        oldMem.valid_to = messageIndex;
-        newlyRetiredIds.add(oldId);
-
-        smLog(
-          `[SmartMemory] Session supersession: "${oldMem.content.slice(0, 60)}" retired by "${newMem.content.slice(0, 60)}"`,
-        );
-      }
-    }
+    const newlyRetiredIds = linkSupersessions(
+      merged,
+      existing,
+      supersessionMap,
+      messageIndex,
+      'Session supersession',
+    );
 
     // Remove newly retired entries from the active merged set.
     const finalActive = merged.filter((m) => !newlyRetiredIds.has(m.id));
 
-    // Confidence decay pass - mirrors the long-term logic.
-    const DECAY_THRESHOLD = 10;
-    const now = Date.now();
-    for (const mem of answered ? finalActive : []) {
-      if (confirmedIds.has(mem.id)) {
-        mem.last_confirmed_ts = now;
-        mem.confidence = Math.min(1.0, (mem.confidence ?? 1.0) + 0.05);
-        mem.unconfirmed_since = 0;
-      } else {
-        mem.unconfirmed_since = (mem.unconfirmed_since ?? 0) + 1;
-        if (mem.unconfirmed_since >= DECAY_THRESHOLD) {
-          mem.confidence = Math.max(0.3, (mem.confidence ?? 1.0) - 0.02);
-        }
-      }
-    }
+    // Confirmations and confidence decay. An answer that could not be read
+    // says nothing about the stored entries.
+    applyConfirmations(answered ? finalActive : [], confirmedIds);
 
     // Profile B and opted-in Profile A: generate LLM-suggested triggers for
     // newly added session memories. Same path as long-term, runs sequentially.
@@ -466,26 +397,12 @@ export async function extractSessionMemories(recentMessages, abortCheck = null) 
     // _raw_entity_names through the pipeline. The session entity registry is
     // loaded from chatMetadata, updated in place, then persisted.
     const entityRegistry = loadSessionEntityRegistry();
-    for (const mem of finalActive) {
-      if (Array.isArray(mem._raw_entity_names)) {
-        resolveEntityNames(mem, mem._raw_entity_names, messageIndex, entityRegistry);
-      }
-    }
-    // Reconcile after every extraction pass so memories whose entity tag was
-    // omitted by the model get linked via substring match immediately rather
-    // than waiting for the next consolidation cycle.
-    if (entityRegistry.length > 0) {
-      reconcileEntityRegistry(entityRegistry, finalActive);
-      if (!abortCheck?.()) await saveSessionEntityRegistry(entityRegistry);
+    if (linkEntities(finalActive, messageIndex, entityRegistry) && !abortCheck?.()) {
+      await saveSessionEntityRegistry(entityRegistry);
     }
 
     // Newly retired active memories move to the retired pool.
-    let updatedRetired = [...retiredMemories, ...existing.filter((m) => newlyRetiredIds.has(m.id))];
-
-    // Cap the retired pool - same reason as longterm.js.
-    if (updatedRetired.length > MAX_RETIRED_POOL) {
-      updatedRetired = updatedRetired.slice(updatedRetired.length - MAX_RETIRED_POOL);
-    }
+    const updatedRetired = retiredPoolAfter(retiredMemories, existing, newlyRetiredIds);
 
     const added = finalActive.filter((m) => !existingKeys.has(`${m.type}|${m.content}`)).length;
     if (abortCheck?.()) return 0;
@@ -512,47 +429,9 @@ const DEFAULT_SESSION_CONSOLIDATION_THRESHOLDS = {
 };
 
 /**
- * Returns per-type consolidation thresholds, reading from settings with fallback to defaults.
- *
- * @param {object} settings - Extension settings object.
- * @returns {{ scene: number, revelation: number, development: number, detail: number }}
- */
-function getSessionConsolidationThresholds(settings) {
-  return {
-    scene: Math.max(
-      2,
-      settings.session_consolidation_threshold_scene ??
-        DEFAULT_SESSION_CONSOLIDATION_THRESHOLDS.scene,
-    ),
-    revelation: Math.max(
-      2,
-      settings.session_consolidation_threshold_revelation ??
-        DEFAULT_SESSION_CONSOLIDATION_THRESHOLDS.revelation,
-    ),
-    development: Math.max(
-      2,
-      settings.session_consolidation_threshold_development ??
-        DEFAULT_SESSION_CONSOLIDATION_THRESHOLDS.development,
-    ),
-    detail: Math.max(
-      2,
-      settings.session_consolidation_threshold_detail ??
-        DEFAULT_SESSION_CONSOLIDATION_THRESHOLDS.detail,
-    ),
-  };
-}
-
-/**
- * Runs a consolidation pass on session memories for the current chat.
- *
- * Maintains a stable consolidated base per session memory type. When enough
- * unprocessed entries accumulate for a given type, the model evaluates only
- * that batch against the base - it may drop duplicates, fold new details into
- * existing base entries, or add genuinely new entries. The base is never
- * rewritten, only extended.
- *
- * Fires per-type independently - a burst of new [scene] entries does not
- * trigger [detail] consolidation.
+ * Runs a consolidation pass on session memories for the current chat: per
+ * type, once enough unprocessed entries have accumulated (consolidateTier in
+ * memory-tier.js).
  *
  * @param {boolean} [force=false] - If true, consolidate all types regardless of threshold.
  *   Used by the catch-up final pass to flush any entries that never accumulated enough
@@ -564,112 +443,30 @@ export async function consolidateSessionMemories(force = false, abortCheck = nul
   const settings = extension_settings[MODULE_NAME];
   if (!settings.session_enabled) return 0;
   if (!settings.consolidation_enabled) return 0;
-  const thresholds = getSessionConsolidationThresholds(settings);
 
-  const memories = loadSessionMemories();
-  // See extractSessionMemories: keeps panel edits made during the model calls.
-  const loadedState = snapshotForUserEdits(memories);
-  let totalRemoved = 0;
-  let dirty = false;
-
-  for (const type of SESSION_TYPES) {
-    // Exclude retired memories from consolidation - they've already been replaced.
-    const base = memories.filter((m) => m.type === type && m.consolidated && !m.superseded_by);
-    const unprocessed = memories.filter(
-      (m) => m.type === type && !m.consolidated && !m.superseded_by,
-    );
-
-    if (!force && unprocessed.length < (thresholds[type] ?? 3)) continue;
-    if (unprocessed.length === 0) continue;
-
-    try {
-      const baseText = base.map((m) => `[${m.type}] ${m.content}`).join('\n');
-      const batchText = unprocessed.map((m) => `[${m.type}] ${m.content}`).join('\n');
-
-      const response = await generateMemoryExtract(
-        buildSessionConsolidationPrompt(type, baseText, batchText),
-        {
-          responseLength: Math.max(400, (base.length + unprocessed.length) * 60),
-          task: 'session-consolidation',
-        },
-      );
-
-      smLog(`[SmartMemory] Session consolidation response for [${type}]:`, response);
-
-      if (!response || response.trim().toUpperCase() === 'NONE') {
-        // Nothing to add - mark unprocessed as consolidated as-is.
-        unprocessed.forEach((m) => (m.consolidated = true));
-        dirty = true;
-        continue;
-      }
-
-      // Parse the model's output - these are the entries to add/update in the base.
-      const incoming = parseSessionOutput(response);
-      // Mark all incoming as consolidated since they've been through the process.
-      const promoted = incoming.map((m) => ({ ...m, consolidated: true }));
-
-      // Reconcile promoted entries with the base so "updated" base entries
-      // replace older variants instead of being appended as duplicates.
-      const reconciledType = await reconcileTypeEntries(
-        base,
-        promoted,
-        0.65,
-        [...base, ...unprocessed],
-        getEmbeddingBatch,
-      );
-
-      // Replace this type's active entries. Other types are untouched, and so
-      // are this type's retired entries: they are not part of base or
-      // unprocessed, so leaving them out here would delete the history of what
-      // each memory replaced.
-      const untouched = memories.filter((m) => m.type !== type || m.superseded_by);
-      memories.splice(0, memories.length, ...untouched, ...reconciledType);
-
-      const before = base.length + unprocessed.length;
-      const after = reconciledType.length;
-      const removed = before - after;
-      totalRemoved += Math.max(0, removed);
-      dirty = true;
-
-      smLog(
-        `[SmartMemory] Session [${type}] consolidation: ${unprocessed.length} unprocessed -> ${promoted.length} promoted. Base: ${base.length}. Removed: ${Math.max(0, removed)}.`,
-      );
-    } catch (err) {
-      console.error(`[SmartMemory] Session consolidation failed for type [${type}]:`, err);
-      // On failure, mark unprocessed as consolidated so they don't block future passes.
-      // Set dirty before the forEach so a mid-loop error still triggers the save.
-      dirty = true;
-      unprocessed.forEach((m) => (m.consolidated = true));
-    }
-  }
-
-  // The cap applies to active memories only - see consolidateMemories.
-  const max = settings.session_max_memories ?? 30;
-  const finalMemories = [
-    ...sortByTimeline(
-      trimByPriority(
-        memories.filter((m) => !m.superseded_by),
-        max,
+  return consolidateTier(
+    {
+      name: 'Session',
+      types: SESSION_TYPES,
+      thresholds: consolidationThresholds(
+        settings,
+        'session_consolidation_threshold_',
+        DEFAULT_SESSION_CONSOLIDATION_THRESHOLDS,
       ),
-    ),
-    ...memories.filter((m) => m.superseded_by).slice(-MAX_RETIRED_POOL),
-  ];
-  if (dirty || finalMemories.length !== memories.length) {
-    if (abortCheck?.()) return totalRemoved;
-    // Repair session entity registry links - same stale-ID problem as long-term:
-    // consolidation replaces memories with new IDs, orphaning the registry.
-    const entityRegistry = loadSessionEntityRegistry();
-    if (entityRegistry.length > 0) {
-      reconcileEntityRegistry(entityRegistry, finalMemories);
-      await saveSessionEntityRegistry(entityRegistry);
-    }
-
-    await saveSessionMemories(
-      carryOverUserEdits(loadedState, loadSessionMemories(), finalMemories),
-    );
-  }
-
-  return totalRemoved;
+      load: loadSessionMemories,
+      save: saveSessionMemories,
+      loadRegistry: loadSessionEntityRegistry,
+      saveRegistry: saveSessionEntityRegistry,
+      format: (list) => list.map((m) => `[${m.type}] ${m.content}`).join('\n'),
+      buildPrompt: buildSessionConsolidationPrompt,
+      task: 'session-consolidation',
+      parse: parseSessionOutput,
+      matchThreshold: 0.65,
+      max: settings.session_max_memories ?? 30,
+    },
+    force,
+    abortCheck,
+  );
 }
 
 // ---- Injection ----------------------------------------------------------

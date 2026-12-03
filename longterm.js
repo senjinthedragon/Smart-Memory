@@ -24,6 +24,12 @@
  * new chat with the same character. The read-only flag in chatMetadata suppresses
  * extraction for a specific chat while keeping injection active.
  *
+ * The steps this tier shares with the session tier (verifying new memories,
+ * supersession links, confidence decay, the retired pool, entity links and
+ * the consolidation pass) are in memory-tier.js. What is here is what only
+ * long-term memory has: per-character storage, the per-type merge caps,
+ * relationship history, witnesses and the injection.
+ *
  * loadCharacterMemories       - returns the stored memory array for a character
  * saveCharacterMemories       - persists the memory array for a character
  * deleteCharacterMemory       - deletes one memory with everything that refers to it, and re-injects
@@ -66,20 +72,16 @@ import {
   PROMPT_KEY_RELATIONSHIPS,
   MEMORY_TYPES,
   META_KEY,
-  MAX_RETIRED_POOL,
   EXTRACTION_MAX_CHARS,
 } from './constants.js';
 import {
   applyGraphDefaults,
   loadCharacterEntityRegistry,
   saveCharacterEntityRegistry,
-  resolveEntityNames,
-  reconcileEntityRegistry,
 } from './graph-migration.js';
 import {
   buildExtractionPrompt,
   buildLongtermConsolidationPrompt,
-  buildSupersessionConfirmPrompt,
   buildRelationshipDeltaPrompt,
 } from './prompts.js';
 import {
@@ -92,10 +94,8 @@ import {
   prioritizeMemories,
   hybridPrioritize,
   extractTurnEntityMentions,
-  reconcileTypeEntries,
   selectProtectedMemories,
   sortByTimeline,
-  trimByPriority,
   keywordSet,
   snapshotForUserEdits,
   carryOverUserEdits,
@@ -104,7 +104,16 @@ import {
   removeMemoryAt,
 } from './memory-utils.js';
 import { generateTriggersForMemories } from './triggers.js';
-import { batchVerify, countAsRepeat, getEmbeddingBatch, getHardwareProfile } from './embeddings.js';
+import { getEmbeddingBatch, getHardwareProfile } from './embeddings.js';
+import {
+  verifyCandidates,
+  linkSupersessions,
+  applyConfirmations,
+  retiredPoolAfter,
+  linkEntities,
+  consolidationThresholds,
+  consolidateTier,
+} from './memory-tier.js';
 import { splitWords } from './similarity.js';
 import { smLog } from './logging.js';
 import { invalidateUnifiedCache } from './unified-inject.js';
@@ -131,100 +140,16 @@ function incomingPriorityScore(mem) {
   return (mem.importance ?? 2) * 100 + typeBonus + (mem.ts ?? 0) / 1e13;
 }
 
-/**
- * Filters a list of candidate memories against existing ones, removing
- * near-duplicates and entries that fail basic quality checks. Identifies
- * supersessions (state-change updates that should retire an existing memory).
- *
- * All texts are embedded in a single batch API call so nomic-embed-text only
- * needs to load once per verification pass rather than once per candidate.
- * Falls back to Jaccard word-overlap when embeddings are unavailable.
- *
- * @param {Array} candidates - Newly extracted memory objects to evaluate.
- * @param {Array} existing   - Active (non-retired) memories to compare against.
- * @returns {Promise<{verified: Array, superseded: Map<string, string>, confirmed: Set<string>}>}
- *   verified  - Candidates that passed dedup and should be added.
- *   superseded - Map from candidate content (lowercase) to the id of the
- *                existing memory it replaces.
- *   confirmed  - Set of existing memory ids re-extracted this pass (still true).
- */
-async function verifyLongtermCandidates(candidates, existing) {
-  if (!Array.isArray(candidates) || candidates.length === 0) {
-    return { verified: [], superseded: new Map(), confirmed: new Set() };
-  }
-
-  const bannedPhrases = ['maybe', 'might be', 'possibly', 'i think', 'perhaps', 'seems like'];
-  const seen = new Set();
-
-  // Apply quality filters before embedding - no point embedding entries we'll discard.
-  const filtered = candidates.filter((mem) => {
-    const text = String(mem.content || '').trim();
-    if (text.length < 8 || text.length > 280) return false;
-    const lower = text.toLowerCase();
-    if (bannedPhrases.some((p) => lower.includes(p))) return false;
-    const key = `${mem.type}|${lower}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-
-  if (filtered.length === 0) return { verified: [], superseded: new Map(), confirmed: new Set() };
-
-  // Batch-embed all candidates and existing memories in one API call.
-  const result = await batchVerify(filtered, existing);
-  const { passed, superseded, confirmed, uncertain } = result;
-
-  // Method B: for pairs that scored above the same-topic threshold but had no
-  // state-change pattern, ask the model directly. Runs sequentially - Ollama
-  // serializes requests anyway and parallel calls risk OOM on 8GB VRAM.
-  for (const pair of uncertain) {
-    // Skip if a pattern already resolved this candidate as a supersession.
-    if (superseded.has(pair.candText)) continue;
-    let answer = '';
-    try {
-      const prompt = buildSupersessionConfirmPrompt(pair.candObj.content, pair.existingContent);
-      const raw = await generateMemoryExtract(prompt, {
-        responseLength: 20,
-        task: 'supersession',
-        quick: true,
-      });
-      answer = raw
-        .trim()
-        .toUpperCase()
-        .split(/\s/)[0]
-        .replace(/[^A-Z]/g, '');
-    } catch (err) {
-      // Non-fatal: the pair is settled without the model's answer, below.
-      smLog(
-        `[SmartMemory] Method B confirmation failed for "${pair.candText.slice(0, 60)}": ${err.message}`,
-      );
-    }
-
-    if (answer === 'UPDATE') {
-      superseded.set(pair.candText, pair.existingId);
-      smLog(
-        `[SmartMemory] Method B supersession: "${pair.candObj.content.slice(0, 60)}" replaces id ${pair.existingId}`,
-      );
-    } else if (answer === 'SAME' || (answer !== 'INDEPENDENT' && pair.nearDuplicate)) {
-      // The stored memory again in other words. Without a usable answer that
-      // is assumed only for a pair that scored as a duplicate; a same-topic
-      // pair is then stored as a new memory, as INDEPENDENT is.
-      countAsRepeat(result, pair);
-      smLog(
-        `[SmartMemory] Method B repeat: "${pair.candObj.content.slice(0, 60)}" restates id ${pair.existingId}`,
-      );
-    }
-  }
-
-  const verified = filtered.filter((m) =>
-    passed.has(
-      String(m.content || '')
-        .toLowerCase()
-        .trim(),
-    ),
-  );
-  return { verified, superseded, confirmed };
-}
+// What a newly extracted long-term memory must pass before it is stored
+// (verifyCandidates). The banned phrases mark a guess, not a fact. A new
+// memory that resembles a stored one is put to the model: a long-term memory
+// is worth one short call.
+const CANDIDATE_RULES = {
+  minLength: 8,
+  maxLength: 280,
+  bannedPhrases: ['maybe', 'might be', 'possibly', 'i think', 'perhaps', 'seems like'],
+  askModel: true,
+};
 
 // ---- Storage helpers ----------------------------------------------------
 
@@ -423,7 +348,7 @@ export function formatMemoriesForPrompt(memories) {
  *    raise maxTotal get proportionally larger per-type budgets automatically.
  *
  * @param {Array} existing - Currently stored memories.
- * @param {Array} incoming - Newly extracted memories (already deduped by verifyLongtermCandidates).
+ * @param {Array} incoming - Newly extracted memories (already deduped by verifyCandidates).
  * @param {number} maxTotal - Hard cap on total stored memories (from settings).
  * @returns {Array} The merged memory array.
  */
@@ -543,7 +468,7 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
       verified: newMemories,
       superseded: supersessionMap,
       confirmed: confirmedIds,
-    } = await verifyLongtermCandidates(parsed, activeMemories);
+    } = await verifyCandidates(parsed, activeMemories, CANDIDATE_RULES);
     if (parsed.length > 0 && newMemories.length === 0) {
       smLog(
         `[SmartMemory] All ${parsed.length} extracted candidates were duplicates of existing memories.`,
@@ -578,75 +503,21 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
       ? sourceMessages[1]
       : Math.max(0, (getContext().chat?.length ?? 1) - 1);
 
-    const newlyRetiredIds = new Set();
-    for (const [candText, oldId] of supersessionMap) {
-      // Find the new memory in the merged active set.
-      const newMem = merged.find(
-        (m) =>
-          String(m.content || '')
-            .toLowerCase()
-            .trim() === candText,
-      );
-      // Find the old memory in the active set (it may not be in merged if evicted).
-      const oldMem = activeMemories.find((m) => m.id === oldId);
-
-      // Guard: newMem must be a different object with different content.
-      // merged includes both active existing memories and new candidates, so
-      // find() could return the existing memory when content strings match -
-      // which would create a self-supersession chain of identical nodes.
-      const newText = String(newMem?.content || '')
-        .toLowerCase()
-        .trim();
-      const oldText = String(oldMem?.content || '')
-        .toLowerCase()
-        .trim();
-      if (
-        newMem &&
-        oldMem &&
-        !oldMem.superseded_by &&
-        newMem.id !== oldMem.id &&
-        newText !== oldText
-      ) {
-        // Link new -> old.
-        if (!newMem.supersedes) newMem.supersedes = [];
-        if (!newMem.supersedes.includes(oldId)) newMem.supersedes.push(oldId);
-        newMem.valid_from = newMem.valid_from ?? messageIndex;
-
-        // Retire old memory.
-        oldMem.superseded_by = newMem.id;
-        oldMem.valid_to = messageIndex;
-        newlyRetiredIds.add(oldId);
-
-        smLog(
-          `[SmartMemory] Supersession: "${oldMem.content.slice(0, 60)}" retired by "${newMem.content.slice(0, 60)}"`,
-        );
-      }
-    }
+    const newlyRetiredIds = linkSupersessions(
+      merged,
+      activeMemories,
+      supersessionMap,
+      messageIndex,
+      'Supersession',
+    );
 
     // Remove newly retired entries from the active merged set - they move to
     // the retired pool so they stay in storage but are excluded from injection.
     const finalActive = merged.filter((m) => !newlyRetiredIds.has(m.id));
 
-    // Confidence decay pass.
-    // Confirmed memories (re-extracted this pass) get a small confidence boost
-    // and reset their unconfirmed counter. All other active memories increment
-    // their unconfirmed counter; once it reaches the threshold, confidence
-    // decays slightly. Importance does not decay - only confidence (recall
-    // freshness) does, so impactful memories remain prioritised even as they fade.
-    const DECAY_THRESHOLD = 10;
-    const now = Date.now();
-    for (const mem of answered ? finalActive : []) {
-      if (confirmedIds.has(mem.id)) {
-        mem.last_confirmed_ts = now;
-        mem.confidence = Math.min(1.0, (mem.confidence ?? 1.0) + 0.05);
-        mem.unconfirmed_since = 0;
-      } else {
-        mem.unconfirmed_since = (mem.unconfirmed_since ?? 0) + 1;
-        if (mem.unconfirmed_since >= DECAY_THRESHOLD) {
-          mem.confidence = Math.max(0.3, (mem.confidence ?? 1.0) - 0.02);
-        }
-      }
-    }
+    // Confirmations and confidence decay. An answer that could not be read
+    // says nothing about the stored memories.
+    applyConfirmations(answered ? finalActive : [], confirmedIds);
 
     // Profile B only: populate LLM-suggested triggers for newly added memories.
     // Noun-derived triggers (Profile A) are redundant with direct content matching
@@ -746,32 +617,12 @@ export async function extractAndStoreMemories(characterName, recentMessages, sta
     // _raw_entity_names through the pipeline. The entity registry is loaded,
     // updated in place, then persisted alongside the memories.
     const entityRegistry = loadCharacterEntityRegistry(characterName);
-    for (const mem of finalActive) {
-      if (Array.isArray(mem._raw_entity_names)) {
-        resolveEntityNames(mem, mem._raw_entity_names, messageIndex, entityRegistry);
-      }
-    }
-    // Reconcile after every extraction pass, not just after consolidation.
-    // Local models often omit the :entity= tag even when the entity is clearly
-    // named in the memory content. The substring pass here catches those misses
-    // immediately so memories don't float as isolated nodes until the next
-    // consolidation cycle (which may never come for small memory sets).
-    if (entityRegistry.length > 0) {
-      reconcileEntityRegistry(entityRegistry, finalActive);
+    if (linkEntities(finalActive, messageIndex, entityRegistry)) {
       saveCharacterEntityRegistry(characterName, entityRegistry);
     }
 
     // Newly retired active memories are moved to the retired pool.
-    let updatedRetired = [
-      ...retiredMemories,
-      ...activeMemories.filter((m) => newlyRetiredIds.has(m.id)),
-    ];
-
-    // Cap the retired pool so it does not grow unbounded when consolidation is
-    // disabled. Drop the oldest entries (from the front) to stay within the limit.
-    if (updatedRetired.length > MAX_RETIRED_POOL) {
-      updatedRetired = updatedRetired.slice(updatedRetired.length - MAX_RETIRED_POOL);
-    }
+    const updatedRetired = retiredPoolAfter(retiredMemories, activeMemories, newlyRetiredIds);
 
     // Count new entries that made it into the final active set.
     const added = finalActive.filter((m) => !existingKeys.has(`${m.type}|${m.content}`)).length;
@@ -806,40 +657,10 @@ const DEFAULT_CONSOLIDATION_THRESHOLDS = {
   event: 4,
 };
 
-function getConsolidationThresholds(settings) {
-  return {
-    fact: Math.max(
-      2,
-      settings.longterm_consolidation_threshold_fact ?? DEFAULT_CONSOLIDATION_THRESHOLDS.fact,
-    ),
-    relationship: Math.max(
-      2,
-      settings.longterm_consolidation_threshold_relationship ??
-        DEFAULT_CONSOLIDATION_THRESHOLDS.relationship,
-    ),
-    preference: Math.max(
-      2,
-      settings.longterm_consolidation_threshold_preference ??
-        DEFAULT_CONSOLIDATION_THRESHOLDS.preference,
-    ),
-    event: Math.max(
-      2,
-      settings.longterm_consolidation_threshold_event ?? DEFAULT_CONSOLIDATION_THRESHOLDS.event,
-    ),
-  };
-}
-
 /**
- * Runs a consolidation pass on the stored memories for a character.
- *
- * New approach: maintains a stable consolidated base per memory type. When
- * enough unprocessed entries accumulate for a given type, the model evaluates
- * only that batch against the base for that type - it may drop duplicates, fold
- * new details into existing base entries, or add genuinely new entries. The
- * base itself is never rewritten, only extended.
- *
- * Consolidation fires per-type independently - a burst of new [fact] entries
- * does not trigger [relationship] consolidation.
+ * Runs a consolidation pass on the stored memories for a character: per
+ * type, once enough unprocessed entries have accumulated (consolidateTier in
+ * memory-tier.js).
  *
  * @param {string} characterName
  * @param {boolean} [force=false] - If true, consolidate all types regardless of threshold.
@@ -850,143 +671,30 @@ function getConsolidationThresholds(settings) {
 export async function consolidateMemories(characterName, force = false) {
   const settings = extension_settings[MODULE_NAME];
   if (!settings.consolidation_enabled || !characterName) return 0;
-  const thresholds = getConsolidationThresholds(settings);
 
-  const memories = loadCharacterMemories(characterName);
-  // See extractAndStoreMemories: keeps panel edits made during the model calls.
-  const loadedState = snapshotForUserEdits(memories);
-  let totalRemoved = 0;
-  let dirty = false;
-
-  for (const type of MEMORY_TYPES) {
-    // Exclude retired memories from consolidation - they've already been
-    // replaced and should not be re-evaluated or re-injected.
-    const base = memories.filter((m) => m.type === type && m.consolidated && !m.superseded_by);
-    const unprocessed = memories.filter(
-      (m) => m.type === type && !m.consolidated && !m.superseded_by,
-    );
-
-    const threshold = thresholds[type] ?? DEFAULT_CONSOLIDATION_THRESHOLDS.fact;
-    if (!force && unprocessed.length < threshold) continue;
-    if (unprocessed.length === 0) continue;
-
-    try {
-      const baseText = formatMemoriesForPrompt(base);
-      const batchText = formatMemoriesForPrompt(unprocessed);
-
-      const response = await generateMemoryExtract(
-        buildLongtermConsolidationPrompt(type, baseText, batchText),
-        {
-          responseLength: Math.max(400, (base.length + unprocessed.length) * 60),
-          task: 'longterm-consolidation',
-        },
-      );
-
-      smLog(`[SmartMemory] Consolidation response for [${type}]:`, response);
-
-      if (!response || response.trim().toUpperCase() === 'NONE') {
-        // Model found nothing to add - mark unprocessed as consolidated as-is.
-        unprocessed.forEach((m) => (m.consolidated = true));
-        dirty = true;
-        continue;
-      }
-
-      // Parse the model's output - these are the entries to add/update in the base.
-      const incoming = parseExtractionOutput(response);
-
-      // Mark all incoming as consolidated since they've been through the process.
-      const promoted = incoming.map((m) => ({ ...m, consolidated: true }));
-
-      // Reconcile promoted entries with the base so "updated" base entries
-      // replace older variants instead of being appended as duplicates.
-      const reconciledType = await reconcileTypeEntries(
-        base,
-        promoted,
-        0.7,
-        [...base, ...unprocessed],
-        getEmbeddingBatch,
-      );
-
-      // Carry source provenance forward: for each reconciled entry that matches
-      // a pre-consolidation memory by ID, inherit its source_messages and
-      // source_chat_id. Synthesized composite entries get the most recent range
-      // from the unprocessed batch they were derived from.
-      const allInputs = [...base, ...unprocessed];
-      const mostRecentSource = unprocessed.reduce((best, m) => {
-        const ranges = m.source_messages;
-        if (!Array.isArray(ranges) || ranges.length === 0) return best;
-        const last = ranges[ranges.length - 1];
-        return !best || last[1] > best[1] ? last : best;
-      }, null);
-      const mostRecentChatId =
-        unprocessed.find((m) => Array.isArray(m.source_messages) && m.source_messages.length > 0)
-          ?.source_chat_id ?? null;
-      for (const entry of reconciledType) {
-        const match = allInputs.find((m) => m.id === entry.id);
-        if (match && Array.isArray(match.source_messages) && match.source_messages.length > 0) {
-          entry.source_messages = match.source_messages;
-          entry.source_chat_id = match.source_chat_id ?? null;
-        } else if (!entry.source_messages?.length && mostRecentSource) {
-          entry.source_messages = [mostRecentSource];
-          entry.source_chat_id = mostRecentChatId;
-        }
-      }
-
-      // Replace this type's active entries. Other types are untouched, and so
-      // are this type's retired entries: they are not part of base or
-      // unprocessed, so leaving them out here would delete the history of what
-      // each memory replaced.
-      const untouched = memories.filter((m) => m.type !== type || m.superseded_by);
-      memories.splice(0, memories.length, ...untouched, ...reconciledType);
-
-      const before = base.length + unprocessed.length;
-      const after = reconciledType.length;
-      const removed = before - after;
-      totalRemoved += Math.max(0, removed);
-      dirty = true;
-
-      smLog(
-        `[SmartMemory] [${type}] consolidation: ${unprocessed.length} unprocessed -> ${promoted.length} promoted. Base: ${base.length}. Removed: ${Math.max(0, removed)}.`,
-      );
-    } catch (err) {
-      console.error(`[SmartMemory] Consolidation failed for type [${type}]:`, err);
-      // On failure, mark unprocessed as consolidated so they don't block future passes.
-      // Set dirty before the forEach so a mid-loop error still triggers the save.
-      dirty = true;
-      unprocessed.forEach((m) => (m.consolidated = true));
-    }
-  }
-
-  // The cap applies to active memories only. Retired entries are history and
-  // have their own cap: counting them here would push live memories out to
-  // make room for entries that are never injected.
-  const maxMemories = settings.longterm_max_memories || 25;
-  const finalMemories = [
-    ...sortByTimeline(
-      trimByPriority(
-        memories.filter((m) => !m.superseded_by),
-        maxMemories,
+  return consolidateTier(
+    {
+      name: 'Long-term',
+      types: MEMORY_TYPES,
+      thresholds: consolidationThresholds(
+        settings,
+        'longterm_consolidation_threshold_',
+        DEFAULT_CONSOLIDATION_THRESHOLDS,
       ),
-    ),
-    ...memories.filter((m) => m.superseded_by).slice(-MAX_RETIRED_POOL),
-  ];
-  if (dirty || finalMemories.length !== memories.length) {
-    // Repair entity registry links after consolidation - consolidation replaces
-    // memories with new IDs, leaving the registry with stale memory_id refs.
-    // reconcileEntityRegistry prunes those stale IDs and re-links by name match.
-    const entityRegistry = loadCharacterEntityRegistry(characterName);
-    if (entityRegistry.length > 0) {
-      reconcileEntityRegistry(entityRegistry, finalMemories);
-      saveCharacterEntityRegistry(characterName, entityRegistry);
-    }
-
-    saveCharacterMemories(
-      characterName,
-      carryOverUserEdits(loadedState, loadCharacterMemories(characterName), finalMemories),
-    );
-  }
-
-  return totalRemoved;
+      load: () => loadCharacterMemories(characterName),
+      save: (memories) => saveCharacterMemories(characterName, memories),
+      loadRegistry: () => loadCharacterEntityRegistry(characterName),
+      saveRegistry: (registry) => saveCharacterEntityRegistry(characterName, registry),
+      format: formatMemoriesForPrompt,
+      buildPrompt: buildLongtermConsolidationPrompt,
+      task: 'longterm-consolidation',
+      parse: parseExtractionOutput,
+      matchThreshold: 0.7,
+      max: settings.longterm_max_memories || 25,
+      sourceChat: true,
+    },
+    force,
+  );
 }
 
 // ---- Injection ----------------------------------------------------------

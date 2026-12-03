@@ -630,6 +630,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   store and save). They are now one line each, calling a shared binder in
   `settings-bindings.js`, and a tier's position, depth and role controls are
   one call together. About 400 lines less. Nothing changes for users.
+- **The two memory tiers share their common steps.** Long-term and session
+  memory each had their own copy of the check of newly extracted memories,
+  the supersession links, confidence decay, the retired pool, entity linking
+  and the whole consolidation pass. The copies had drifted apart: three of
+  the fixes above were for a step that was right in one tier only. The steps
+  are in `memory-tier.js` now, and each tier passes in what is its own
+  (storage, prompts, limits). Session memory gains what only long-term had:
+  a memory can no longer retire itself, and a consolidated entry written
+  from several others gets a source range.
 - **The display code is split by what the panel shows.** `ui.js` was 2,100
   lines. The long-term and session lists moved to `ui-memories.js`, the
   story lists (summary, canon, relationships, scenes, arcs, profiles,

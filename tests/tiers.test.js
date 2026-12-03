@@ -601,6 +601,53 @@ test('session consolidation keeps the source messages of the entries', async () 
   assert.deepEqual(stored.map((m) => m.source_messages?.[0]?.[0]).sort(), [10, 20, 30]);
 });
 
+test('a chat switch while session consolidation saves does not write into the chat opened since', async () => {
+  setup();
+  host.chat = makeChat(SHORT_CHAT);
+  const detail = (id, content) => ({
+    id,
+    type: 'detail',
+    content,
+    importance: 2,
+    ts: 1000,
+    consolidated: false,
+  });
+  host.chatMetadata[META_KEY].sessionMemories = [
+    detail('d-1', 'The east door of the forge is unlocked.'),
+    detail('d-2', 'A lantern hangs over the anvil.'),
+    detail('d-3', 'The commissioned blade lies on the rack.'),
+  ];
+  host.chatMetadata[META_KEY].sessionEntities = [
+    { id: 'e-1', name: 'forge', type: 'place', aliases: [], memory_ids: ['d-1'] },
+  ];
+  scriptedModel({
+    'session-consolidation':
+      '[detail:2:session] The east door of the forge is unlocked.\n' +
+      '[detail:2:session] A lantern hangs over the anvil.\n' +
+      '[detail:2:session] The commissioned blade lies on the rack.',
+  });
+  const otherChat = {
+    [META_KEY]: { sessionMemories: [detail('x-1', 'A memory of the second chat.')] },
+  };
+  // The user opens another chat while the first of the two saves is on its way.
+  let switched = false;
+  host.onSaveMetadata = async () => {
+    if (switched) return;
+    switched = true;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    host.chatMetadata = structuredClone(otherChat);
+  };
+
+  await consolidateSessionMemories(true);
+  host.onSaveMetadata = null;
+
+  assert.ok(switched, 'the switch happened during a save');
+  assert.deepEqual(
+    host.chatMetadata[META_KEY].sessionMemories.map((m) => m.id),
+    ['x-1'],
+  );
+});
+
 test('session consolidation carries a panel edit made during the model call', async () => {
   setup({ consolidation_enabled: true });
   host.chatMetadata[META_KEY].sessionMemories = [
