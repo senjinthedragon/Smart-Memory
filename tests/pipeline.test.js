@@ -1297,3 +1297,39 @@ test('panel: the per-chat switch is refused while a memory pass is running', asy
     'the pass finished into the store it started with',
   );
 });
+
+test('per chat, group: one member keeps their memories in the chat, the other in the shared store', async () => {
+  await openChat(OPENING, {}, GROUP);
+  setMemoriesPerChat('Finn', true);
+  scriptedModel({
+    ...ANSWERS,
+    longterm: (prompt) =>
+      prompt.includes('ACTIVE CHARACTER FOR THIS MEMORY STORE: Finn')
+        ? '[fact:2:permanent:entity=Finn/character] Finn carves wood like his father did.'
+        : ANSWERS.longterm,
+  });
+
+  await playRound('Tell me about the Ashwood, both of you.', [
+    ['Elara', '"Ships went in and did not come back."'],
+    ['Finn', '"My father carved the markers along its edge."'],
+  ]);
+  await playRound('Go on.', [
+    ['Elara', '"There is little more to tell."'],
+    ['Finn', '"There is plenty more."'],
+  ]);
+
+  assert.ok(ownMemoriesOf('Finn').some((m) => m.content.includes('carves wood')));
+  assert.deepEqual(sharedMemoriesOf('Finn') ?? [], []);
+  assert.ok(sharedMemoriesOf('Elara').some((m) => m.content.includes('burn scar')));
+  assert.equal(ownMemoriesOf('Elara'), undefined, 'Elara has no store in the chat');
+
+  // Another chat of the same group: Finn starts empty, Elara remembers.
+  host.chatId = 'group-chat-2';
+  host.chat = makeChat(['A new evening.', 'Elara nods.']);
+  host.chatMetadata = {};
+  await eventSource.emit('CHAT_CHANGED');
+  await sleep(CHAT_CHANGE_WAIT);
+
+  assert.deepEqual(loadCharacterMemories('Finn'), []);
+  assert.ok(loadCharacterMemories('Elara').some((m) => m.content.includes('burn scar')));
+});
