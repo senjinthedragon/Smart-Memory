@@ -41,7 +41,8 @@ import { injectProfiles } from './profiles.js';
 import { clearUnifiedSlot, injectUnified, maybeInjectUnified } from './unified-inject.js';
 import { getSelectedCharacterName } from './pipeline-state.js';
 import { autoTuneBudgets } from './budgets.js';
-import { updateShortTermUI, updateTokenDisplay } from './ui.js';
+import { updateShortTermUI } from './ui-story.js';
+import { updateTokenDisplay } from './ui.js';
 import { bindCheckbox, bindSlider } from './settings-bindings.js';
 
 /**

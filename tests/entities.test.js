@@ -21,7 +21,7 @@ import { loadCharacterMemories, saveCharacterMemories } from '../longterm.js';
 import { loadSessionMemories, saveSessionMemories } from '../session.js';
 import { getStateCard, replaceStateCard } from '../state-ledger.js';
 import { listEntities, retypeEntity, deleteEntity, mergeEntities } from '../entities.js';
-import { describeLastSeen } from '../ui.js';
+import { describeLastSeen } from '../ui-entities.js';
 import { state } from '../pipeline-state.js';
 
 const entity = (id, name, type, memoryIds, lastSeen = 1) => ({

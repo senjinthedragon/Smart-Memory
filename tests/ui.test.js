@@ -10,14 +10,9 @@ import { host, resetHost, builtHtml } from './st-stub/host.mjs';
 import { MODULE_NAME, META_KEY } from '../constants.js';
 import { defaultSettings } from '../settings-defaults.js';
 import { saveSessionEntityRegistry } from '../graph-migration.js';
-import {
-  escapeHtml,
-  importanceLevel,
-  updateSessionUI,
-  updateLongTermUI,
-  updateEntityPanel,
-  getGroupMembers,
-} from '../ui.js';
+import { updateEntityPanel } from '../ui-entities.js';
+import { updateSessionUI, updateLongTermUI } from '../ui-memories.js';
+import { escapeHtml, importanceLevel, getGroupMembers } from '../ui.js';
 import { getChatCharacters } from '../pipeline-state.js';
 
 const PAYLOAD = '"><img src=x onerror=alert(1)>';

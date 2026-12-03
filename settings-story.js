@@ -64,13 +64,12 @@ import { getSelectedCharacterName } from './pipeline-state.js';
 import { reinjectAfterBudgetChange } from './budgets.js';
 import { getStableExtractionWindowWithFallback } from './pipeline.js';
 import {
-  setStatusMessage,
   updateRelationshipHistoryUI,
   updateEpistemicUI,
   updateScenesUI,
   updateArcsUI,
-  updateTokenDisplay,
-} from './ui.js';
+} from './ui-story.js';
+import { setStatusMessage, updateTokenDisplay } from './ui.js';
 import { panelJob, isCatchUpRunning, refusedInReadOnly } from './settings-shared.js';
 import { bindCheckbox, bindSlider, bindPlacement } from './settings-bindings.js';
 

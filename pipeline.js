@@ -90,18 +90,19 @@ import {
   injectEpistemicKnowledge,
 } from './epistemic.js';
 import { runStateCardExtraction, injectStateLedger, isStateLedgerEnabled } from './state-ledger.js';
+import { updateEntityPanel } from './ui-entities.js';
+import { updateLongTermUI, updateSessionUI } from './ui-memories.js';
 import {
-  setStatusMessage,
   updateShortTermUI,
-  updateLongTermUI,
-  updateSessionUI,
   updateScenesUI,
   updateArcsUI,
-  updateTokenDisplay,
   updateProfilesUI,
   updateRelationshipHistoryUI,
   updateEpistemicUI,
-  updateEntityPanel,
+} from './ui-story.js';
+import {
+  setStatusMessage,
+  updateTokenDisplay,
   setContinuityBadge,
   showContinuityResult,
   showQueuedRepair,

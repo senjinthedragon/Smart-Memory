@@ -74,19 +74,17 @@ import {
   getStableExtractionWindowWithFallback,
   stableCutoff,
 } from './pipeline.js';
+import { updateEntityPanel } from './ui-entities.js';
+import { updateLongTermUI, updateSessionUI } from './ui-memories.js';
 import {
-  setStatusMessage,
   updateShortTermUI,
-  updateLongTermUI,
-  updateSessionUI,
   updateScenesUI,
   updateArcsUI,
-  updateTokenDisplay,
   updateProfilesUI,
   updateRelationshipHistoryUI,
   updateEpistemicUI,
-  updateEntityPanel,
-} from './ui.js';
+} from './ui-story.js';
+import { setStatusMessage, updateTokenDisplay } from './ui.js';
 
 // Most messages one chunk holds, whatever their length.
 const CATCH_UP_CHUNK_SIZE = 20;

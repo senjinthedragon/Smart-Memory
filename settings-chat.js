@@ -54,19 +54,20 @@ import { maybeInjectUnified } from './unified-inject.js';
 import { state, getSelectedCharacterName, getChatCharacters } from './pipeline-state.js';
 import { isMemorizeRunning, cancelMemorizeChat, runMemorizeChat } from './memorize.js';
 import { showMemoryGraph } from './graph.js';
+import { updateEntityPanel } from './ui-entities.js';
+import { updateLongTermUI, updateSessionUI } from './ui-memories.js';
 import {
-  setStatusMessage,
-  updateLongTermUI,
   updateRelationshipHistoryUI,
   updateEpistemicUI,
-  updateSessionUI,
   updateScenesUI,
   updateArcsUI,
   updateShortTermUI,
   updateCanonUI,
   updateProfilesUI,
+} from './ui-story.js';
+import {
+  setStatusMessage,
   updateReadOnlyUI,
-  updateEntityPanel,
   updateTokenDisplay,
   showContinuityResult,
   showQueuedRepair,

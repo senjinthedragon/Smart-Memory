@@ -120,27 +120,27 @@ import {
   resetEpistemicWarnFlag,
 } from './epistemic.js';
 import { loadAndInjectStateLedger } from './state-ledger.js';
+import { updateEntityPanel } from './ui-entities.js';
+import { updateLongTermUI, updateSessionUI, initTypePickers } from './ui-memories.js';
 import {
-  setStatusMessage,
   updateShortTermUI,
-  updateLongTermUI,
-  updateSessionUI,
   updateScenesUI,
   updateArcsUI,
-  updateTokenDisplay,
-  updateReadOnlyUI,
   updateCanonUI,
   updateProfilesUI,
   updateRelationshipHistoryUI,
   updateEpistemicUI,
-  updateEntityPanel,
+} from './ui-story.js';
+import {
+  setStatusMessage,
+  updateTokenDisplay,
+  updateReadOnlyUI,
   updateEmbeddingNotice,
   setContinuityBadge,
   startActivityLoader,
   stopActivityLoader,
   showSearchResults,
   initTooltips,
-  initTypePickers,
   showContinuityResult,
 } from './ui.js';
 import { defaultSettings, loadSettings } from './settings-defaults.js';

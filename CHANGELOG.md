@@ -597,6 +597,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   store and save). They are now one line each, calling a shared binder in
   `settings-bindings.js`, and a tier's position, depth and role controls are
   one call together. About 400 lines less. Nothing changes for users.
+- **The display code is split by what the panel shows.** `ui.js` was 2,100
+  lines. The long-term and session lists moved to `ui-memories.js`, the
+  story lists (summary, canon, relationships, scenes, arcs, profiles,
+  Perspectives & Secrets) to `ui-story.js`, and the entity panel with its
+  timeline to `ui-entities.js`. `ui.js` keeps what they share and the
+  panel's header: status line, token bar, badges, notices. The code itself
+  is unchanged. Nothing changes for users.
 - **Trigger keywords are requested for several memories in one call.**
   With model-suggested triggers on (Profile B, or the option under
   Long-term memory), every new memory used to cost its own model call. A

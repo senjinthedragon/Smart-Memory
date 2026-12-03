@@ -58,16 +58,14 @@ import {
   reinjectAfterBudgetChange,
   autoTuneBudgets,
 } from './budgets.js';
+import { updateLongTermUI, updateSessionUI } from './ui-memories.js';
 import {
-  updateLongTermUI,
   updateRelationshipHistoryUI,
   updateEpistemicUI,
-  updateSessionUI,
   updateCanonUI,
   updateProfilesUI,
-  updateReadOnlyUI,
-  updateTokenDisplay,
-} from './ui.js';
+} from './ui-story.js';
+import { updateReadOnlyUI, updateTokenDisplay } from './ui.js';
 import { bindModelSource, bindEmbeddings } from './settings-sources.js';
 import { bindModelTest } from './settings-model-test.js';
 import {

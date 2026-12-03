@@ -56,18 +56,16 @@ import { maybeInjectUnified } from './unified-inject.js';
 import { state, getSelectedCharacterName } from './pipeline-state.js';
 import { reinjectAfterBudgetChange } from './budgets.js';
 import { getStableExtractionWindowWithFallback } from './pipeline.js';
+import { updateEntityPanel } from './ui-entities.js';
+import { updateLongTermUI, updateSessionUI } from './ui-memories.js';
 import {
-  setStatusMessage,
-  updateLongTermUI,
   updateRelationshipHistoryUI,
   updateEpistemicUI,
-  updateSessionUI,
   updateShortTermUI,
   updateCanonUI,
   updateProfilesUI,
-  updateEntityPanel,
-  updateTokenDisplay,
-} from './ui.js';
+} from './ui-story.js';
+import { setStatusMessage, updateTokenDisplay } from './ui.js';
 import { panelJob, isCatchUpRunning, refusedInReadOnly } from './settings-shared.js';
 import {
   bindCheckbox,
