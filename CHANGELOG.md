@@ -12,11 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Thinking setting for the memory model (Ollama source).** A reasoning
   model such as Gemma 4 thinks before every answer, and on local hardware
   that thinking is most of the time a memory call takes. The new
-  **Thinking** setting under Memory LLM chooses between "Skip for quick
-  checks" (default), "Never think (fastest)" and "Always think". With
-  thinking off, Gemma 4 passes the full extraction regression suite and a
-  memory pass takes a fraction of the time. Models that do not think, and
-  the other sources, are unaffected.
+  **Thinking** setting under Memory LLM chooses between "Off" (default),
+  "For extraction only" and "Always". With thinking off, Gemma 4 passes
+  the full extraction regression suite and a memory pass takes a fraction
+  of the time. Models that do not think, and the other sources, are
+  unaffected.
 - **The status line shows what a memory pass cost.** After an extraction
   pass that stored something, the status now reads for example "3 items
   stored for Elara (6 model calls, 48s)".
@@ -600,13 +600,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Quick yes/no and keyword calls no longer think by default (Ollama
-  source).** AI scene detection, supersession checks and trigger keyword
-  generation ask a reasoning model to answer directly instead of thinking
-  first. On the reference hardware a trigger keyword call that spent close
-  to two minutes thinking now takes under two seconds, with comparable
-  keywords. Choose "Always think" in the new Thinking setting to restore
-  the old behaviour.
+- **Memory work no longer thinks by default (Ollama source).** Every memory
+  call asks a reasoning model to answer directly instead of thinking first.
+  Thinking was the main reason Smart Memory was slow with local reasoning
+  models: on the reference hardware an extraction call went from about 105
+  seconds to 15, a trigger keyword call from close to two minutes to under
+  two seconds, and the full test suite from 19 minutes to 80 seconds with
+  the same 48 of 48 results. If your model extracts worse without
+  thinking, set the new Thinking setting to "For extraction only" or
+  "Always" to get the old behaviour back.
 - **Cancel stops Memorize Chat at once.** It used to wait for the chunk in
   progress to finish every remaining step, which on a local model could be
   many minutes. The model call in flight is now aborted and the remaining

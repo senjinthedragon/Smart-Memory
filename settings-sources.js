@@ -275,7 +275,7 @@ export function bindModelSource(s) {
 
   // When the memory model may think. Read by generate.js on every call.
   $('#sm_memory_thinking')
-    .val(s.memory_thinking ?? thinking_modes.auto)
+    .val(s.memory_thinking ?? thinking_modes.off)
     .on('change', function () {
       extension_settings[MODULE_NAME].memory_thinking = $(this).val();
       saveSettingsDebounced();

@@ -62,10 +62,13 @@ export const defaultSettings = {
   generation_budget: 8192,
 
   // When a reasoning model may think during memory work (Ollama source only).
-  // 'auto' - quick yes/no and keyword calls skip thinking, extraction keeps it
-  // 'off'  - no memory call thinks
-  // 'on'   - thinking is left to the model
-  memory_thinking: 'auto',
+  // 'off'  - no memory call thinks. The default: thinking is most of the time
+  //          a memory call takes on local hardware and did not improve results
+  //          in the measurements (4.5 to 14 times the wait on Gemma 4).
+  // 'auto' - extraction, summaries and profiles think; quick yes/no and
+  //          keyword calls still answer directly
+  // 'on'   - thinking is left to the model on every call
+  memory_thinking: 'off',
 
   // Minimum number of AI messages between long-term and session injection refreshes.
   // 1 = refresh on every extraction pass (default / current behaviour).

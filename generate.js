@@ -40,9 +40,10 @@
  * getMemoryCallLog              - the most recent memory model calls with their timings
  *
  * Thinking: a reasoning model spends most of every call on its thinking block,
- * however small the task. On the Ollama source the memory_thinking setting
- * decides when that is worth it - see wantsThinkingOff. Other sources keep
- * whatever their backend is configured to do.
+ * however small the task. On the Ollama source memory calls therefore ask the
+ * model to answer without it, unless the memory_thinking setting says
+ * otherwise - see wantsThinkingOff. Other sources keep whatever their backend
+ * is configured to do.
  */
 
 import {
@@ -156,8 +157,8 @@ function getSource() {
 
 /**
  * Values of the memory_thinking setting.
+ * off  - no memory call thinks (the default)
  * auto - quick yes/no and keyword calls skip thinking, everything else uses the model's default
- * off  - no memory call thinks
  * on   - thinking is never touched (the model's default applies everywhere)
  */
 export const thinking_modes = {
@@ -172,7 +173,7 @@ export const thinking_modes = {
  * @returns {boolean}
  */
 function wantsThinkingOff(quick) {
-  const mode = extension_settings[MODULE_NAME]?.memory_thinking ?? thinking_modes.auto;
+  const mode = extension_settings[MODULE_NAME]?.memory_thinking ?? thinking_modes.off;
   if (mode === thinking_modes.off) return true;
   if (mode === thinking_modes.on) return false;
   return quick === true;
