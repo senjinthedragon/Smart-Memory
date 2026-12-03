@@ -16,6 +16,7 @@ import { scriptedModel, tasks } from './st-stub/model.mjs';
 import { MODULE_NAME, META_KEY, PROMPT_KEY_LONG, PROMPT_KEY_UNIFIED } from '../constants.js';
 import { defaultSettings } from '../settings.js';
 import { loadCharacterMemories } from '../longterm.js';
+import { SlashCommandParser } from './st-stub/slash-commands/SlashCommandParser.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -348,4 +349,58 @@ test('group: in unified mode each member generates with their own memories, once
   assert.ok(block.includes('carves wood'), "the block holds Finn's memories");
   assert.ok(!block.includes('burn scar'), "and not Elara's");
   assert.equal(host.prompts[PROMPT_KEY_LONG].value, '', 'and they are not in a second slot');
+});
+
+// ---- /sm-extract -----------------------------------------------------------
+
+const slashCommand = (name) => SlashCommandParser.commands.find((c) => c.name === name);
+
+test('/sm-extract runs a full pass without waiting for the interval', async () => {
+  await openChat(OPENING, { session_extract_every: 5, longterm_extract_every: 5 });
+  const calls = scriptedModel(ANSWERS);
+
+  const result = await slashCommand('sm-extract').callback();
+
+  assert.equal(result, 'Memory extraction complete.');
+  assert.deepEqual(tasks(calls), ['session', 'longterm', 'relationships', 'arcs', 'profiles']);
+  assert.equal(loadCharacterMemories('Elara').length, 2);
+  // The automatic pass continues from here instead of reading the same messages again.
+  assert.equal(host.chatMetadata[META_KEY].lastExtractCutoff, OPENING.length - 1);
+});
+
+test('/sm-extract leaves a tier alone when it is switched off', async () => {
+  await openChat(OPENING, { longterm_enabled: false, arcs_enabled: false });
+  const calls = scriptedModel(ANSWERS);
+
+  await slashCommand('sm-extract').callback();
+
+  assert.deepEqual(tasks(calls), ['session', 'profiles']);
+  assert.equal(loadCharacterMemories('Elara').length, 0);
+});
+
+test('/sm-extract in a group chat covers every member', async () => {
+  await openChat(
+    [
+      'Tell me about the Ashwood, both of you.',
+      ['Elara', '"Ships went in and did not come back."'],
+      ['Finn', '"My father carved the markers along its edge."'],
+      'Go on.',
+      ['Elara', '"There is little more to tell."'],
+    ],
+    {},
+    GROUP,
+  );
+  const calls = scriptedModel({
+    ...ANSWERS,
+    longterm: (prompt) =>
+      prompt.includes('ACTIVE CHARACTER FOR THIS MEMORY STORE: Finn')
+        ? '[fact:2:permanent:entity=Finn/character] Finn carves wood like his father did.'
+        : ANSWERS.longterm,
+  });
+
+  await slashCommand('sm-extract').callback();
+
+  assert.equal(tasks(calls).filter((t) => t === 'longterm').length, 2);
+  assert.ok(loadCharacterMemories('Finn').some((m) => m.content.includes('carves wood')));
+  assert.ok(loadCharacterMemories('Elara').some((m) => m.content.includes('burn scar')));
 });

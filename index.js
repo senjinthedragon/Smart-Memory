@@ -72,17 +72,15 @@ import {
 
 import { runCompaction, injectSummary, loadAndInjectSummary } from './compaction.js';
 import {
-  extractAndStoreMemories,
   injectMemories,
   loadCharacterMemories,
   isFreshStart,
   injectRelationshipHistory,
 } from './longterm.js';
 import { updateLastActive, getAwayHours, generateRecap, displayRecap } from './recap.js';
-import { extractSessionMemories, injectSessionMemories, loadSessionMemories } from './session.js';
+import { injectSessionMemories, loadSessionMemories } from './session.js';
 import { injectSceneHistory, ensureSceneStart } from './scenes.js';
 import {
-  extractArcs,
   injectArcs,
   mergePersistentArcs,
   mergeGroupPersistentArcs,
@@ -140,7 +138,7 @@ import {
 } from './ui.js';
 import { defaultSettings, loadSettings, bindSettingsUI } from './settings.js';
 import { autoTuneBudgets } from './budgets.js';
-import { scheduleTurn, getStableExtractionWindowWithFallback } from './pipeline.js';
+import { scheduleTurn, runManualPass } from './pipeline.js';
 import { clearTierTrimStats, resetTrimToastFlag, markChatLoadComplete } from './trim-stats.js';
 
 // ---- Module-level state -------------------------------------------------
@@ -894,42 +892,27 @@ jQuery(async function () {
     SlashCommand.fromProps({
       name: 'sm-extract',
       callback: async () => {
-        if (state.extractionRunning) return 'Extraction already running.';
-        const characterName = getCurrentCharacterName();
-        if (!characterName) return 'No character active.';
-        state.extractionRunning = true;
-        setStatusMessage(`Extracting memories for ${characterName}...`);
-        try {
-          const context = getContext();
-          const recentLongTerm = getStableExtractionWindowWithFallback(context.chat, 20);
-          const recentSession = getStableExtractionWindowWithFallback(context.chat, 40);
-          const recentArcs = getStableExtractionWindowWithFallback(context.chat, 100);
-          if (!isFreshStart()) {
-            await extractAndStoreMemories(characterName, recentLongTerm, setStatusMessage);
-            await extractArcs(recentArcs, characterName);
-            await extractSessionMemories(recentSession);
-          }
-          await injectMemories(characterName);
-          injectRelationshipHistory(characterName);
-          await injectSessionMemories();
-          injectArcs();
-          updateLongTermUI(characterName);
-          updateRelationshipHistoryUI(characterName);
-          updateSessionUI();
-          updateArcsUI();
-          saveSettingsDebounced();
-          setStatusMessage('Extraction complete.');
-          toastr.success('Memory extraction complete.', 'Smart Memory', {
-            timeOut: 4000,
-            positionClass: 'toast-bottom-right',
-          });
-          return 'Memory extraction complete.';
-        } finally {
-          state.extractionRunning = false;
+        setStatusMessage('Extracting memories...');
+        const { status, stored } = await runManualPass();
+        if (status === 'busy') return 'Extraction already running.';
+        if (status === 'no-character') {
+          setStatusMessage('');
+          return 'No character active.';
         }
+        if (status === 'stopped') return 'Extraction stopped: the chat was switched.';
+        setStatusMessage(
+          stored > 0
+            ? `Extraction complete: ${stored} item${stored === 1 ? '' : 's'} stored.`
+            : 'Extraction complete.',
+        );
+        toastr.success('Memory extraction complete.', 'Smart Memory', {
+          timeOut: 4000,
+          positionClass: 'toast-bottom-right',
+        });
+        return 'Memory extraction complete.';
       },
       helpString:
-        'Forces Smart Memory to extract long-term memories, session details, and story arcs from the current chat now.',
+        'Runs a full Smart Memory extraction pass over the recent chat now, without waiting for the extraction interval. Covers every enabled tier and, in a group chat, every member.',
       returns: ARGUMENT_TYPE.STRING,
     }),
   );

@@ -64,6 +64,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shared tier was in the prompt twice and one character was given another
   character's memories. The block is now rebuilt for each member before
   they generate.
+- **`/sm-extract` now does what an automatic pass does.** The command had
+  its own older copy of the extraction steps. In a group chat it only
+  extracted for whichever member had spoken last. It ignored the on/off
+  switches, so it filled tiers you had switched off. It skipped
+  consolidation, the state ledger and profiles, read 100 messages for
+  arcs where the automatic pass reads 30, and left the extraction
+  position where it was, so the next automatic pass read the same
+  messages again. It now runs the same pass as the automatic pipeline,
+  for every member of a group, and the automatic pass continues from
+  where it ended.
 - **Group chats: long-term memories now record that they were used.** Each
   memory keeps a count of how often it was injected after a real reply,
   and that count is part of what decides which memories stay when space

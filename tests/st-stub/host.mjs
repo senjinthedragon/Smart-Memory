@@ -68,18 +68,24 @@ export function setModel(fn) {
 }
 
 /**
- * Builds a chat that alternates user and character messages.
- * @param {string[]} lines - Message texts, starting with the user.
+ * Builds a chat. A plain string alternates between the user and the
+ * character, starting with the user. A [name, text] pair is a reply by that
+ * character, as in a group chat; the string after it is the user again.
+ * @param {Array<string|[string, string]>} lines - Message texts.
  * @param {{user?: string, char?: string}} [names]
  * @returns {Array<{name: string, mes: string, is_user: boolean, is_system: boolean}>}
  */
 export function makeChat(lines, { user = 'User', char = 'Elara' } = {}) {
-  return lines.map((mes, i) => ({
-    name: i % 2 === 0 ? user : char,
-    mes,
-    is_user: i % 2 === 0,
-    is_system: false,
-  }));
+  let userNext = true;
+  return lines.map((line) => {
+    if (Array.isArray(line)) {
+      userNext = true;
+      return { name: line[0], mes: line[1], is_user: false, is_system: false };
+    }
+    const isUser = userNext;
+    userNext = !userNext;
+    return { name: isUser ? user : char, mes: line, is_user: isUser, is_system: false };
+  });
 }
 
 /**

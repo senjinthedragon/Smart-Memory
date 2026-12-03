@@ -28,6 +28,7 @@
  * chatSwitchGuard          - returns a check that turns true once the chat changes
  * getCurrentCharacterName  - the character SillyTavern has active
  * getSelectedCharacterName - the character the settings panel is showing
+ * getChatCharacters        - every character a manual pass over the chat covers
  */
 
 import { getContext } from '../../../extensions.js';
@@ -123,4 +124,27 @@ export function getSelectedCharacterName() {
     return state.selectedGroupCharacter || $('#sm_group_char_select').val() || null;
   }
   return getCurrentCharacterName();
+}
+
+/**
+ * Returns the characters a manual pass over the open chat covers: the active
+ * character in a 1:1 chat, every enabled member in a group chat.
+ * @returns {string[]}
+ */
+export function getChatCharacters() {
+  const context = getContext();
+  if (!context.groupId) {
+    const name = getCurrentCharacterName();
+    return name ? [name] : [];
+  }
+  const group = context.groups?.find((g) => g.id === context.groupId);
+  if (!group) {
+    const selected = getSelectedCharacterName();
+    return selected ? [selected] : [];
+  }
+  const disabled = group.disabled_members ?? [];
+  return (group.members ?? [])
+    .filter((avatar) => !disabled.includes(avatar))
+    .map((avatar) => context.characters.find((c) => c.avatar === avatar)?.name)
+    .filter(Boolean);
 }

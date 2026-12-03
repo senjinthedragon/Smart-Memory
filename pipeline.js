@@ -35,6 +35,7 @@
  *
  * scheduleTurn                          - captures a finished exchange and runs the turn in the background
  * runExtractionPass                     - runs the extraction tiers over given stretches of chat
+ * runManualPass                         - one full pass over the recent chat, now (/sm-extract)
  * stableCutoff                          - index up to which the chat can no longer be swiped away
  * getStableExtractionWindow             - last N settled messages
  * getSmartExtractionWindow              - settled messages since the last pass, with a minimum of context
@@ -81,7 +82,13 @@ import { getHardwareProfile } from './embeddings.js';
 import { generateCanon, injectCanon } from './canon.js';
 import { generateProfiles, injectProfiles } from './profiles.js';
 import { classifyTurn, setPassTurnType } from './memory-utils.js';
-import { state, CHAT_SWITCHED, chatSwitchGuard } from './pipeline-state.js';
+import {
+  state,
+  CHAT_SWITCHED,
+  chatSwitchGuard,
+  getChatCharacters,
+  getSelectedCharacterName,
+} from './pipeline-state.js';
 import { maybeInjectUnified } from './unified-inject.js';
 import { smLog } from './logging.js';
 import {
@@ -460,6 +467,55 @@ export async function runExtractionPass({
   } catch (err) {
     if (err !== CHAT_SWITCHED) throw err;
     return { stored, completed: false };
+  }
+}
+
+/**
+ * Runs one full extraction pass over the recent chat right now, without
+ * waiting for the extraction interval. It does what an automatic pass does:
+ * the same tiers, the same on/off switches, every member of a group.
+ *
+ * @returns {Promise<{status: 'done'|'busy'|'no-character'|'stopped', stored: number}>}
+ */
+export async function runManualPass() {
+  if (state.extractionRunning) return { status: 'busy', stored: 0 };
+  const context = getContext();
+  const characters = getChatCharacters();
+  if (characters.length === 0) return { status: 'no-character', stored: 0 };
+
+  const groupId = context.groupId ?? null;
+  const chatChanged = chatSwitchGuard();
+  // Taken before any model call, like the automatic pass does.
+  const cutoff = stableCutoff(context.chat);
+  state.extractionRunning = true;
+  try {
+    const { stored, completed } = await runExtractionPass({
+      sessionMessages: getStableExtractionWindowWithFallback(context.chat, 40),
+      longtermMessages: getStableExtractionWindowWithFallback(
+        context.chat,
+        20 * (groupId ? characters.length : 1),
+      ),
+      arcMessages: getStableExtractionWindowWithFallback(context.chat, ARC_WINDOW_MESSAGES),
+      characters,
+      panelCharacter: getSelectedCharacterName(),
+      groupId,
+      stopped: chatChanged,
+      linkToScene: true,
+    });
+    if (!completed) return { status: 'stopped', stored };
+
+    // The next automatic pass starts where this one ended and waits a full
+    // interval, instead of reading the same messages again a turn later.
+    state.messagesSinceLastExtraction = 0;
+    const meta = context.chatMetadata?.[META_KEY];
+    if (meta && cutoff > (meta.lastExtractCutoff ?? 0)) {
+      meta.lastExtractCutoff = cutoff;
+      context.saveMetadata();
+    }
+    return { status: 'done', stored };
+  } finally {
+    saveSettingsDebounced();
+    if (!chatChanged()) state.extractionRunning = false;
   }
 }
 
